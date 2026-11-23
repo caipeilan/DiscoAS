@@ -1,0 +1,421 @@
+:root[data-skin="moonlight-debussy"][data-theme] {
+  --canvas: #efeee8;
+  --sidebar-surface: #e7e7df;
+  --surface: #f7f6f0;
+  --surface-subtle: #efeee8;
+  --surface-hover: #e6e8e4;
+  --surface-selected: #e2e6e5;
+  --text: #1b1e21;
+  --text-secondary: #545a5d;
+  --text-tertiary: var(--text-secondary);
+  --border: #bebdb5;
+  --control-border: #a6a8a0;
+  --accent: #526478;
+  --accent-hover: #465a6e;
+  --accent-text: var(--accent);
+  --accent-soft: var(--surface-selected);
+  --accent-focus: var(--accent);
+  --accent-border: var(--accent);
+  --on-accent: var(--surface);
+  --danger: #873f3b;
+  --danger-soft: #f0e5e0;
+  --danger-border: #a37470;
+  --overlay-shade: #1418199c;
+  --shadow-small: none;
+  --shadow-floating: none;
+  --shadow-popover: 0 2px 8px #1b1e2126;
+  --moonlight-selected: #1b1e21;
+  --moonlight-reverse: #f7f6f0;
+  --moonlight-card-shadow: 2px 4px 0 #111719;
+  --card-background: var(--canvas);
+  --card-background-hover: var(--canvas);
+  --card-border: var(--accent-focus);
+  --card-font-color: var(--text);
+  --cancel-background: var(--canvas);
+  --cancel-background-hover: var(--surface-hover);
+  --cancel-border: var(--border);
+  --cancel-font-color: var(--text);
+  --hand-next: var(--accent-focus);
+  --hand-next-glow: transparent;
+  --hand-next-label: var(--accent);
+  --hand-next-label-ink: var(--on-accent);
+}
+
+:root[data-skin="moonlight-debussy"][data-theme="dark"] {
+  --canvas: #202427;
+  --sidebar-surface: #1a1e21;
+  --surface: #282d30;
+  --surface-subtle: #282d30;
+  --surface-hover: #343d42;
+  --surface-selected: #303a40;
+  --text: #eeeee7;
+  --text-secondary: #b9c0bf;
+  --border: #4f575a;
+  --control-border: #687276;
+  --accent: #aabed2;
+  --accent-hover: #c0d0e0;
+  --on-accent: #1b1e21;
+  --danger: #e8a39a;
+  --danger-soft: #453332;
+  --danger-border: #966963;
+  --moonlight-selected: #e1e5e5;
+  --moonlight-reverse: #1b1e21;
+  --moonlight-card-shadow: 2px 4px 0 #747b78;
+}
+
+:root .skin-thumbnail[data-skin-preview="moonlight-debussy"] {
+  --preview-canvas: #efeee8;
+  --preview-rail: #e7e7df;
+  --preview-line: #bebdb5;
+  --preview-selected: #e2e6e5;
+  --preview-accent: #526478;
+  --preview-ink: #1b1e21;
+  border-radius: 0;
+}
+:root[data-theme="dark"] .skin-thumbnail[data-skin-preview="moonlight-debussy"] {
+  --preview-canvas: #202427;
+  --preview-rail: #1a1e21;
+  --preview-line: #4f575a;
+  --preview-selected: #303a40;
+  --preview-accent: #aabed2;
+  --preview-ink: #eeeee7;
+}
+.skin-thumbnail[data-skin-preview="moonlight-debussy"] :is(.skin-thumbnail-sidebar, .skin-thumbnail-main) > span {
+  border-radius: 0;
+}
+.skin-thumbnail[data-skin-preview="moonlight-debussy"] .skin-thumbnail-main > span:nth-child(2) {
+  border: 0;
+  background: var(--preview-selected);
+}
+.skin-thumbnail[data-skin-preview="moonlight-debussy"] .skin-thumbnail-sidebar > span:first-child {
+  background: var(--preview-ink);
+}
+
+:root[data-skin="moonlight-debussy"] .main-window {
+  border-color: var(--text);
+  border-radius: 0;
+}
+:root[data-skin="moonlight-debussy"] .window-titlebar {
+  height: 33px;
+  background: var(--surface);
+  border-color: var(--text);
+}
+:root[data-skin="moonlight-debussy"] .window-drag-area span {
+  color: var(--text);
+  font-size: 13px;
+}
+:root[data-skin="moonlight-debussy"] .window-controls {
+  gap: 0;
+  padding: 0;
+}
+:root[data-skin="moonlight-debussy"] .window-controls button {
+  width: 44px;
+  height: 100%;
+  border-radius: 0;
+}
+
+:root[data-skin="moonlight-debussy"] .sidebar {
+  width: 206px;
+  padding: 22px 15px 14px;
+  border-color: var(--text);
+}
+:root[data-skin="moonlight-debussy"] .brand {
+  flex-wrap: nowrap;
+  gap: 10px;
+  margin-bottom: 21px;
+  padding: 0;
+}
+:root[data-skin="moonlight-debussy"] .brand-mark { width: 42px; height: 42px; }
+:root[data-skin="moonlight-debussy"] .brand strong {
+  font-size: min(29px, calc(22px * var(--font-scale, 1)));
+  letter-spacing: -.025em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+:root[data-skin="moonlight-debussy"] .brand small {
+  font-size: min(14px, calc(11px * var(--font-scale, 1)));
+  margin-top: 3px;
+  white-space: nowrap;
+}
+:root[data-skin="moonlight-debussy"] .sidebar nav { gap: 5px; }
+:root[data-skin="moonlight-debussy"] .nav-item {
+  min-height: 35px;
+  padding: 7px 10px;
+  border-inline-start: 3px solid transparent;
+  border-radius: 0;
+  color: var(--text);
+}
+:root[data-skin="moonlight-debussy"] :is(.nav-item.selected, .nav-item.section-open, .settings-subitem.selected) {
+  border-inline-start-color: var(--accent);
+  background: var(--moonlight-selected);
+  color: var(--moonlight-reverse);
+}
+:root[data-skin="moonlight-debussy"] :is(.nav-item.selected, .nav-item.section-open) :is(svg, .nav-count) {
+  color: inherit;
+}
+:root[data-skin="moonlight-debussy"] .sidebar-bottom { padding-inline: 5px; }
+:root[data-skin="moonlight-debussy"] :is(.nav-count, .sidebar-bottom small) {
+  font-family: Consolas, monospace;
+}
+
+:root[data-skin="moonlight-debussy"] .main-content {
+  --content-padding-top: 22px;
+  --content-padding-x: 28px;
+  padding: var(--content-padding-top) var(--content-padding-x) 24px;
+  scrollbar-gutter: auto;
+}
+:root[data-skin="moonlight-debussy"] :is(.main-content, .page-body) > .page-header {
+  min-height: 0;
+  gap: 10px 16px;
+  padding: 0 0 12px;
+  margin: 0 0 14px;
+  border-bottom: 2px solid var(--text);
+}
+:root[data-skin="moonlight-debussy"] .page-header h1 {
+  font-size: clamp(30px, calc(4.5vw * var(--font-scale, 1)), calc(42px * var(--font-scale, 1)));
+  font-weight: 750;
+  letter-spacing: -.06em;
+  line-height: 1.13;
+}
+:root[data-skin="moonlight-debussy"] :is(.main-content, .page-body) > :is(.settings-topbar, .history-topbar) {
+  top: calc(-1 * var(--content-padding-top));
+  padding-top: var(--content-padding-top);
+  margin-top: calc(-1 * var(--content-padding-top));
+}
+
+:root[data-skin="moonlight-debussy"] :is(
+  .button, .icon-button, .search-field input, .input, .select-trigger, .select-option, .number-field,
+  .settings-section, .settings-subitem, .skin-option, .segmented, .segmented button, .dialog,
+  .control-popover, .installation-guide, .import-platforms button, .import-platform-note, .onboarding-card,
+  .console-terminal, .tray-menu-panel, .tray-menu-item, .cover, .history-cover, .history-records, .discovery-empty,
+  .hand-card-face, .hand-art, .hand-playback, .hand-playback button, .hand-playback-cover, .hand-dock-actions
+) {
+  border-radius: 0;
+}
+:root[data-skin="moonlight-debussy"] .button { min-height: 34px; }
+:root[data-skin="moonlight-debussy"] :is(.library-list, .library-selection) input[type="checkbox"] {
+  appearance: none;
+  display: grid;
+  place-content: center;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 0;
+  background: var(--surface);
+}
+:root[data-skin="moonlight-debussy"] :is(.library-list, .library-selection) input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:root[data-skin="moonlight-debussy"] :is(.library-list, .library-selection) input[type="checkbox"]:checked::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  border: solid var(--on-accent);
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg) translateY(-1px);
+}
+:root[data-skin="moonlight-debussy"] :is(.button.primary, .discover-launch) {
+  background: var(--moonlight-selected);
+  color: var(--moonlight-reverse);
+}
+:root[data-skin="moonlight-debussy"] :is(.button.primary, .discover-launch):hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+:root[data-skin="moonlight-debussy"] .search-field {
+  width: 405px;
+  max-width: min(405px, 47%);
+}
+:root[data-skin="moonlight-debussy"] .search-field input {
+  height: 34px;
+  border-color: var(--control-border);
+  background: var(--surface);
+}
+:root[data-skin="moonlight-debussy"] .search-field input:focus { border-color: var(--accent-focus); }
+:root[data-skin="moonlight-debussy"] .library-toolbar { gap: 9px; margin-bottom: 10px; }
+:root[data-skin="moonlight-debussy"] .library-selection { margin-bottom: 10px; }
+
+:root[data-skin="moonlight-debussy"] .active-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  min-height: 98px;
+  padding: 12px 15px;
+  margin-bottom: 16px;
+  border: 0;
+  background: var(--surface-selected);
+}
+:root[data-skin="moonlight-debussy"] .active-source > .cover {
+  width: 74px;
+  height: 74px;
+}
+:root[data-skin="moonlight-debussy"] .active-details .eyebrow {
+  margin: 0;
+  font-size: calc(12px * var(--font-scale, 1));
+}
+:root[data-skin="moonlight-debussy"] .active-details h2 {
+  margin: 4px 0 5px;
+  font-size: clamp(19px, calc(3.4vw * var(--font-scale, 1)), calc(29px * var(--font-scale, 1)));
+  font-weight: 750;
+  line-height: 1.15;
+}
+:root[data-skin="moonlight-debussy"] .active-source :is(.status-dot, .platform-tag i) { display: none; }
+:root[data-skin="moonlight-debussy"] :is(.active-source, .playlist-row, .history-record-content) .row-meta {
+  gap: 2px 8px;
+  font-size: calc(12px * var(--font-scale, 1));
+}
+:root[data-skin="moonlight-debussy"] :is(.active-source, .playlist-row) .row-meta > span + span::before {
+  content: "·";
+  margin-inline-end: 8px;
+}
+:root[data-skin="moonlight-debussy"] :is(.active-source, .playlist-row) .platform-tag { font-size: inherit; }
+:root[data-skin="moonlight-debussy"] .discover-launch {
+  width: 51px;
+  height: 51px;
+  border-radius: 0;
+}
+:root[data-skin="moonlight-debussy"] .discover-launch:hover:not(:disabled) { transform: none; }
+:root[data-skin="moonlight-debussy"] .discover-launch > svg { width: 30px; height: 30px; }
+
+:root[data-skin="moonlight-debussy"] .playlist-row {
+  min-height: 62px;
+  padding: 8px 5px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+:root[data-skin="moonlight-debussy"] .playlist-row.enabled-row { background: var(--surface-hover); }
+:root[data-skin="moonlight-debussy"] .playlist-row[data-selected="true"] { background: var(--surface-selected); }
+:root[data-skin="moonlight-debussy"] .playlist-row > .cover { width: 42px; height: 42px; }
+:root[data-skin="moonlight-debussy"] .playlist-details h3 {
+  flex-wrap: wrap;
+  font-size: calc(16px * var(--font-scale, 1));
+  font-weight: 700;
+  line-height: 1.2;
+}
+:root[data-skin="moonlight-debussy"] .playlist-row .platform-tag i { display: none; }
+:root[data-skin="moonlight-debussy"] .row-actions .button { min-width: 68px; }
+:root[data-skin="moonlight-debussy"] .enabled-row .row-actions .button:disabled {
+  color: var(--accent-text);
+  opacity: 1;
+}
+:root[data-skin="moonlight-debussy"] .history-records {
+  border-width: 1px 0 0;
+}
+:root[data-skin="moonlight-debussy"] .history-records li { background: var(--canvas); }
+:root[data-skin="moonlight-debussy"] .history-records li[data-selected="true"] { background: var(--surface-selected); }
+
+:root[data-skin="moonlight-debussy"] .floating-shell:has(.discovery-body) {
+  padding: 16px 16px 24px;
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body {
+  gap: 12px;
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body > .song-grid {
+  gap: calc(32px * var(--card-scale, 1));
+  padding: 12px 4px;
+  scrollbar-color: var(--control-border) transparent;
+  scrollbar-width: thin;
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card {
+  min-height: calc(254px * var(--card-scale, 1));
+  gap: calc(5px * var(--card-scale, 1));
+  align-items: stretch;
+  text-align: start;
+  border-color: var(--control-border);
+  border-radius: 0;
+  box-shadow: var(--moonlight-card-shadow);
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) {
+  border-color: var(--accent-focus);
+  box-shadow: 0 0 0 2px var(--accent-focus), var(--moonlight-card-shadow);
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled) {
+  border-color: var(--accent-focus);
+  box-shadow: var(--moonlight-card-shadow);
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-art {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  margin-bottom: 0;
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-art > .cover {
+  border-radius: 0;
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card strong {
+  width: 100%;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+  font-size: calc(17px * var(--font-scale, 1) * var(--card-scale, 1));
+  font-weight: 750;
+  line-height: 1.25;
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card.keyboard-selected strong { border-color: var(--accent-focus); }
+:root[data-skin="moonlight-debussy"] .floating-content .song-artist {
+  max-width: 100%;
+  color: var(--text-secondary);
+  font-size: calc(13px * var(--font-scale, 1) * var(--card-scale, 1));
+  opacity: 1;
+}
+:root[data-skin="moonlight-debussy"] .discovery-body :is(.song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button) {
+  border: 1px solid var(--control-border);
+  border-radius: 0;
+  background: var(--canvas);
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-heading > .icon-button {
+  width: calc(34px * var(--cancel-scale, 1));
+  height: calc(34px * var(--cancel-scale, 1));
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-heading > .icon-button svg {
+  width: calc(18px * var(--cancel-scale, 1));
+  height: calc(18px * var(--cancel-scale, 1));
+}
+:root[data-skin="moonlight-debussy"] .discovery-body .song-replace-button { color: var(--accent-text); }
+:root[data-skin="moonlight-debussy"] .discovery-body .discovery-status-bar {
+  padding: calc(6px * var(--discovery-bar-scale, 1)) calc(15px * var(--discovery-bar-scale, 1));
+  gap: 0;
+}
+:root[data-skin="moonlight-debussy"] .discovery-body .discovery-status-bar > span:first-child { color: var(--text); }
+:root[data-skin="moonlight-debussy"] .discovery-body .discovery-heading > .icon-button:hover:not(:disabled) { background: var(--surface-hover); }
+:root[data-skin="moonlight-debussy"] :is(.hand-playback, .hand-dock-actions) {
+  box-shadow: inset 0 0 0 1px var(--control-border);
+}
+
+@container app-shell (max-width: 830px) {
+  :root[data-skin="moonlight-debussy"] .sidebar { width: 62px; padding: 15px 8px 12px; }
+  :root[data-skin="moonlight-debussy"] .brand { justify-content: center; margin-bottom: 16px; }
+  :root[data-skin="moonlight-debussy"] .brand-mark { width: 34px; height: 34px; }
+  :root[data-skin="moonlight-debussy"] :is(.brand > div, .nav-count, .nav-disclosure, .sidebar-bottom) { display: none; }
+  :root[data-skin="moonlight-debussy"] .nav-item {
+    justify-content: center;
+    min-height: 38px;
+    padding: 7px 0;
+    gap: 0;
+    font-size: 0;
+  }
+  :root[data-skin="moonlight-debussy"] .main-content { --content-padding-x: 19px; }
+}
+
+@container app-shell (max-width: 540px) {
+  :root[data-skin="moonlight-debussy"] .main-content { --content-padding-top: 17px; --content-padding-x: 12px; }
+  :root[data-skin="moonlight-debussy"] .active-source { gap: 8px; min-height: 76px; padding: 8px; }
+  :root[data-skin="moonlight-debussy"] .active-source > .cover { width: 50px; height: 50px; }
+  :root[data-skin="moonlight-debussy"] .discover-launch { width: 36px; height: 36px; }
+  :root[data-skin="moonlight-debussy"] .discover-launch > svg { width: 23px; height: 23px; }
+  :root[data-skin="moonlight-debussy"] .search-field { flex-basis: 100%; max-width: none; }
+  :root[data-skin="moonlight-debussy"] .playlist-row {
+    display: grid;
+    grid-template-columns: auto 36px minmax(0, 1fr);
+    gap: 3px 8px;
+  }
+  :root[data-skin="moonlight-debussy"] .playlist-row > .cover { width: 36px; height: 36px; }
+  :root[data-skin="moonlight-debussy"] .playlist-row .row-actions {
+    grid-column: 3 / -1;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+}
+

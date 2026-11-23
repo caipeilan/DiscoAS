@@ -88,8 +88,8 @@ test("skin selection changes the GUI draft and keeps fonts, sizes and legacy col
   let gui = { ...defaultGuiSettings, fontFamily: "Custom font", fontSize: 19, discoveryCardScale: 1.7 };
   const original = structuredClone(gui);
   const render = () => AppearanceSettings({ gui, setGui: update => { gui = update(gui); } });
-  assert.equal(walk(render()).filter(node => node.type === "input" && node.props.name === "skin").length, 3);
-  for (const skin of ["curry-udon", "indigestion", "classic"]) {
+  assert.equal(walk(render()).filter(node => node.type === "input" && node.props.name === "skin").length, 4);
+  for (const skin of ["curry-udon", "indigestion", "moonlight-debussy", "classic"]) {
     const radio = walk(render()).find(node => node.type === "input" && node.props.value === skin);
     assert.ok(radio);
     radio.props.onChange();

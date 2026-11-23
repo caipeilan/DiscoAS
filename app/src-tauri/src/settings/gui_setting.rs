@@ -37,6 +37,8 @@ pub enum Skin {
     CurryUdon,
     #[serde(rename = "indigestion")]
     Indigestion,
+    #[serde(rename = "moonlight-debussy")]
+    MoonlightDebussy,
     #[default]
     #[serde(other, rename = "classic")]
     Classic,
@@ -314,6 +316,7 @@ mod tests {
             ("classic", Skin::Classic),
             ("curry-udon", Skin::CurryUdon),
             ("indigestion", Skin::Indigestion),
+            ("moonlight-debussy", Skin::MoonlightDebussy),
             ("unknown-skin", Skin::Classic),
         ] {
             value["skin"] = name.into();

@@ -38,7 +38,7 @@ export function applyAppearance(gui: GuiSettings) {
     }
   }
   if (framesChanged) {
-    const colors = skin !== "classic" ? getComputedStyle(root) : null;
+    const colors = skin === "curry-udon" || skin === "indigestion" ? getComputedStyle(root) : null;
     for (const [suffix, token] of [
       ["", "--control-border"], ["-accent", "--accent-focus"], ["-danger", "--danger"], ["-muted", "--border"],
     ] as const) {
