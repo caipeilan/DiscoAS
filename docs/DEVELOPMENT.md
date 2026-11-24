@@ -151,7 +151,7 @@ $env:DISCOAS_TEST_ROOT = "D:\some\existing\absolute\dir"
 
 ## 性能复测
 
-固定同一机器、显示器刷新率、DPI、渲染模式和测试数据；采用优化编译及正式前端。原生 QA 构建使用独立应用标识，避免与已安装版本的单实例互相唤起。除 `DISCOAS_TEST_ROOT` 外，同时设置 `WEBVIEW2_USER_DATA_FOLDER` 到测试目录，隔离 WebView 缓存。
+固定同一机器、显示器刷新率、DPI、渲染模式和测试数据；采用优化编译及正式前端。原生 QA 构建使用独立应用标识，避免与已安装版本的单实例互相唤起。除 `DISCOAS_TEST_ROOT` 外，同时设置 `WEBVIEW2_USER_DATA_FOLDER` 到仓库外的临时目录（如 `%TEMP%\discoas-qa\webview`），隔离 WebView 缓存；截图/渲染用的 `--user-data-dir` 同样放 `%TEMP%\discoas-qa\edge`，不要落在仓库内。
 
 在仓库根准备已有的专用数据目录后，可编译优化 QA 实例：
 
@@ -160,7 +160,7 @@ $env:TAURI_CONFIG = '{"identifier":"com.caipeilan.discoas.performance-qa","produ
 cargo build --manifest-path app/src-tauri/Cargo.toml --release --features tauri/custom-protocol --offline --config 'profile.release.package.discoas.debug-assertions=true'
 Remove-Item Env:TAURI_CONFIG
 $env:DISCOAS_TEST_ROOT = "D:\some\existing\absolute\qa"
-$env:WEBVIEW2_USER_DATA_FOLDER = "$env:DISCOAS_TEST_ROOT\webview"
+$env:WEBVIEW2_USER_DATA_FOLDER = "$env:TEMP\discoas-qa\webview"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9234"
 Start-Process app/src-tauri/target/release/discoas.exe -WindowStyle Hidden
 ```
