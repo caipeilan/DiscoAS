@@ -26,7 +26,9 @@
   --shadow-popover: 0 2px 8px #1b1e2126;
   --moonlight-selected: #1b1e21;
   --moonlight-reverse: #f7f6f0;
-  --moonlight-card-shadow: 2px 4px 0 #111719;
+  --moonlight-card-outline: #2b3135;
+  --moonlight-registration-ink: #c5dbec;
+  --moonlight-replace-edge: #c5cfdb;
   --card-background: var(--canvas);
   --card-background-hover: var(--canvas);
   --card-border: var(--accent-focus);
@@ -60,7 +62,9 @@
   --danger-border: #966963;
   --moonlight-selected: #e1e5e5;
   --moonlight-reverse: #1b1e21;
-  --moonlight-card-shadow: 2px 4px 0 #747b78;
+  --moonlight-card-outline: var(--control-border);
+  --moonlight-registration-ink: var(--accent);
+  --moonlight-replace-edge: #485a69;
 }
 
 :root .skin-thumbnail[data-skin-preview="moonlight-debussy"] {
@@ -307,58 +311,53 @@
 :root[data-skin="moonlight-debussy"] .history-records li { background: var(--canvas); }
 :root[data-skin="moonlight-debussy"] .history-records li[data-selected="true"] { background: var(--surface-selected); }
 
-:root[data-skin="moonlight-debussy"] .floating-shell:has(.discovery-body) {
-  padding: 16px 16px 24px;
-}
-:root[data-skin="moonlight-debussy"] .floating-content .discovery-body {
-  gap: 12px;
-}
 :root[data-skin="moonlight-debussy"] .floating-content .discovery-body > .song-grid {
-  gap: calc(32px * var(--card-scale, 1));
-  padding: 12px 4px;
   scrollbar-color: var(--control-border) transparent;
-  scrollbar-width: thin;
 }
 :root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card {
-  min-height: calc(254px * var(--card-scale, 1));
-  gap: calc(5px * var(--card-scale, 1));
-  align-items: stretch;
-  text-align: start;
-  border-color: var(--control-border);
+  --discovery-card-outline: var(--moonlight-card-outline);
+  --discovery-keyboard-shadow: none;
+  --moonlight-frame-x: calc(10px * var(--card-scale, 1));
+  --moonlight-frame-y: calc(9px * var(--card-scale, 1));
+  position: relative;
   border-radius: 0;
-  box-shadow: var(--moonlight-card-shadow);
+  scroll-margin-block-end: calc(16px * var(--card-scale, 1));
 }
-:root[data-skin="moonlight-debussy"] .floating-content .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) {
-  border-color: var(--accent-focus);
-  box-shadow: 0 0 0 2px var(--accent-focus), var(--moonlight-card-shadow);
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card::before,
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  opacity: var(--discovery-card-decoration-opacity, 0);
+  transition: opacity 140ms ease;
 }
-:root[data-skin="moonlight-debussy"] .floating-content .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled) {
-  border-color: var(--accent-focus);
-  box-shadow: var(--moonlight-card-shadow);
+/* Expose only the part of the shifted frame outside the card face. */
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card::before {
+  inset: -1px;
+  border: 1px solid var(--moonlight-registration-ink);
+  translate: var(--moonlight-frame-x) var(--moonlight-frame-y);
+  clip-path: polygon(
+    calc(100% - var(--moonlight-frame-x)) 0, 100% 0, 100% 100%, 0 100%,
+    0 calc(100% - var(--moonlight-frame-y)),
+    calc(100% - var(--moonlight-frame-x)) calc(100% - var(--moonlight-frame-y))
+  );
 }
-:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-art {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1;
-  margin-bottom: 0;
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card::after {
+  --mark: linear-gradient(var(--moonlight-registration-ink) 0 0);
+  --mark-size: calc(13.5px * var(--card-scale, 1));
+  top: calc(3.5px * var(--card-scale, 1) - 1px);
+  right: calc(-16.5px * var(--card-scale, 1) - 1px);
+  bottom: calc(-15.5px * var(--card-scale, 1) - 1px);
+  width: var(--mark-size);
+  background:
+    var(--mark) right top / 100% 1px no-repeat,
+    var(--mark) right top / 1px var(--mark-size) no-repeat,
+    var(--mark) right bottom / 100% 1px no-repeat,
+    var(--mark) right bottom / 1px var(--mark-size) no-repeat;
 }
-:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-art > .cover {
-  border-radius: 0;
-}
-:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card strong {
-  width: 100%;
-  padding-top: 5px;
-  border-top: 1px solid var(--border);
-  font-size: calc(17px * var(--font-scale, 1) * var(--card-scale, 1));
-  font-weight: 750;
-  line-height: 1.25;
-}
-:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card.keyboard-selected strong { border-color: var(--accent-focus); }
-:root[data-skin="moonlight-debussy"] .floating-content .song-artist {
-  max-width: 100%;
-  color: var(--text-secondary);
-  font-size: calc(13px * var(--font-scale, 1) * var(--card-scale, 1));
-  opacity: 1;
+@media (prefers-reduced-motion: reduce) {
+  :root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card::before,
+  :root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card::after { transition: none; }
 }
 :root[data-skin="moonlight-debussy"] .discovery-body :is(.song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button) {
   border: 1px solid var(--control-border);
@@ -373,10 +372,9 @@
   width: calc(18px * var(--cancel-scale, 1));
   height: calc(18px * var(--cancel-scale, 1));
 }
-:root[data-skin="moonlight-debussy"] .discovery-body .song-replace-button { color: var(--accent-text); }
-:root[data-skin="moonlight-debussy"] .discovery-body .discovery-status-bar {
-  padding: calc(6px * var(--discovery-bar-scale, 1)) calc(15px * var(--discovery-bar-scale, 1));
-  gap: 0;
+:root[data-skin="moonlight-debussy"] .discovery-body .song-replace-button {
+  color: var(--accent-text);
+  box-shadow: inset -4px 0 var(--moonlight-replace-edge);
 }
 :root[data-skin="moonlight-debussy"] .discovery-body .discovery-status-bar > span:first-child { color: var(--text); }
 :root[data-skin="moonlight-debussy"] .discovery-body .discovery-heading > .icon-button:hover:not(:disabled) { background: var(--surface-hover); }

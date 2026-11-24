@@ -368,6 +368,14 @@
   --skin-frame-width: var(--skin-card-width);
   --skin-frame-outset: var(--skin-card-outset);
 }
+:root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .floating-content .discovery-body .song-card {
+  --skin-frame-width: calc(var(--skin-card-width) * var(--card-scale, 1));
+  --skin-frame-outset: 1px;
+  --skin-ink: var(--discovery-card-active-ink, var(--control-border));
+}
+:root[data-skin="indigestion"][data-theme] .floating-content .discovery-body .song-replace-button {
+  background: var(--surface);
+}
 :root[data-skin="indigestion"][data-theme] :is(.hand-dock, .hand-playback, .modal, .dialog, .control-popover) {
   --skin-frame-width: 9px;
   --skin-frame-outset: 6px;

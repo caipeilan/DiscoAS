@@ -18,7 +18,7 @@
   box-shadow: var(--shadow-small);
   transition: transform 180ms var(--ease-out), background 180ms, border-color 180ms, box-shadow 180ms;
 }
-:root .floating-content .discovery-body .song-card { border-radius: calc(12px * var(--card-scale, 1)); border-color: transparent; box-shadow: var(--shadow-floating); }
+:root .floating-content .discovery-body .song-card { border-radius: calc(12px * var(--card-scale, 1)); border-color: var(--discovery-card-outline, transparent); box-shadow: var(--shadow-floating); }
 :root .discovery-body .song-art > .cover { background: var(--surface-subtle); color: var(--text-tertiary); border-radius: 7px; }
 :root .floating-content .discovery-body .song-art > .cover { border-radius: calc(8px * var(--card-scale, 1)); }
 :root .discovery-body .song-card strong { font-weight: 550; }
@@ -29,16 +29,25 @@
 
 /* Each input mode owns one feedback style; native outlines never add a second frame. */
 :root .discovery-body .song-card:focus-visible { outline: none; }
+:root .discovery-body[data-input-mode="pointer"]:not([data-preview="true"]) .song-card-slot:hover .song-card:not(:disabled),
+:root .discovery-body[data-input-mode="pointer"][data-preview="true"] .song-card-slot[data-preview-hover="true"] .song-card:not(:disabled),
+:root .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) {
+  --discovery-card-decoration-opacity: 1;
+  --discovery-card-active-ink: var(--accent-focus);
+}
 :root .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled),
 :root .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) {
   transform: translateY(-4px);
   background: var(--card-background-hover, var(--surface-subtle));
 }
 :root .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled) { border-color: var(--control-border); box-shadow: var(--shadow-floating); }
-:root .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) { border-color: transparent; box-shadow: 0 0 0 2px var(--card-border, var(--accent-focus)), var(--shadow-floating); }
+:root .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) {
+  border-color: var(--discovery-card-outline, transparent);
+  box-shadow: var(--discovery-keyboard-shadow, 0 0 0 2px var(--card-border, var(--accent-focus)), var(--shadow-floating));
+}
 :root .floating-content .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled),
 :root .floating-content .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) { transform: translateY(calc(-6px * var(--card-scale, 1))); }
-:root .floating-content .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled) { border-color: transparent; }
+:root .floating-content .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled) { border-color: var(--discovery-card-outline, transparent); }
 
 :root .discovery-body .song-replace-button {
   position: absolute; z-index: 2;
@@ -86,12 +95,12 @@
 :root .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot:hover:not([data-preview-hover="true"]) .song-card:not(:disabled) {
   transform: none; background: var(--card-background, var(--surface)); border-color: var(--border); box-shadow: var(--shadow-small);
 }
-:root .floating-content .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot:hover:not([data-preview-hover="true"]) .song-card:not(:disabled) { border-color: transparent; box-shadow: var(--shadow-floating); }
+:root .floating-content .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot:hover:not([data-preview-hover="true"]) .song-card:not(:disabled) { border-color: var(--discovery-card-outline, transparent); box-shadow: var(--shadow-floating); }
 :root .discovery-body[data-preview="true"] .song-card-slot[data-preview-hover="true"] .song-card { opacity: 1; }
 :root .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot[data-preview-hover="true"] .song-card {
   transform: translateY(-4px); background: var(--card-background-hover, var(--surface-subtle)); border-color: var(--control-border); box-shadow: var(--shadow-floating);
 }
-:root .floating-content .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot[data-preview-hover="true"] .song-card { transform: translateY(calc(-6px * var(--card-scale, 1))); border-color: transparent; }
+:root .floating-content .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot[data-preview-hover="true"] .song-card { transform: translateY(calc(-6px * var(--card-scale, 1))); border-color: var(--discovery-card-outline, transparent); }
 @keyframes discovery-card-replacement { from { opacity: .25; scale: .98; } to { opacity: 1; scale: 1; } }
 :root .discovery-body[data-hand-mode] .song-card:disabled { opacity: 1; }
 :root .overlay-opening .discovery-body:not([data-preview="true"]) .song-card:disabled { opacity: 1; }
