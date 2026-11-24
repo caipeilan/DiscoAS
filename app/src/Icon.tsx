@@ -51,6 +51,7 @@ export function Icon({
       strokeWidth="1.7"
       strokeLinecap="round"
       strokeLinejoin="round"
+      data-icon={name}
       className={className ? "app-icon " + className : "app-icon"}
       aria-hidden="true"
     >

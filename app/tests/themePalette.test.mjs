@@ -17,11 +17,12 @@ const skinOutput = ts.transpileModule(fs.readFileSync(new URL("../src/skins.ts",
 const { skins, effectiveSkin, skinFrameImage, pencilFrameImage } = await import("data:text/javascript;base64," + Buffer.from(skinOutput).toString("base64"));
 
 test("skin identifiers stay independent of labels and unknown or legacy values select classic", () => {
-  assert.deepEqual(skins.map(skin => skin.id), ["classic", "curry-udon", "indigestion", "moonlight-debussy"]);
+  assert.deepEqual(skins.map(skin => skin.id), ["classic", "curry-udon", "indigestion", "moonlight-debussy", "avogado6"]);
   for (const value of [undefined, null, "", "unknown", "咖喱乌冬面"]) assert.equal(effectiveSkin(value), "classic");
   assert.equal(effectiveSkin("curry-udon"), "curry-udon");
   assert.equal(effectiveSkin("indigestion"), "indigestion");
   assert.equal(effectiveSkin("moonlight-debussy"), "moonlight-debussy");
+  assert.equal(effectiveSkin("avogado6"), "avogado6");
   const image = skinFrameImage("rgb(55, 59, 54)");
   assert.ok(image.startsWith('url("data:image/svg+xml,'));
   assert.ok(decodeURIComponent(image).includes('stroke="rgb(55, 59, 54)"'));
@@ -142,16 +143,19 @@ test("unchanged appearance snapshots skip root writes while real appearance and 
     assert.equal(values.get("--skin-frame"),graphite);
     systemDark=false;applyAppearance(indigestion);
     assert.notEqual(values.get("--skin-frame"),graphite);
-    const moonlight={...classic,skin:"moonlight-debussy"};
     const previousFrameReads=frameReads;
-    applyAppearance(moonlight);
-    assert.equal(root.dataset.skin,"moonlight-debussy");
-    assert.equal(root.dataset.theme,"light");
-    assert.equal(values.has("--skin-frame"),false);
-    assert.equal(values.has("--card-background"),false);
-    systemDark=true;
-    applyAppearance(moonlight);
-    assert.equal(root.dataset.theme,"dark");
+    for (const skin of ["moonlight-debussy","avogado6"]) {
+      const appearance={...classic,skin};
+      systemDark=false;
+      applyAppearance(appearance);
+      assert.equal(root.dataset.skin,skin);
+      assert.equal(root.dataset.theme,"light");
+      assert.equal(values.has("--skin-frame"),false);
+      assert.equal(values.has("--card-background"),false);
+      systemDark=true;
+      applyAppearance(appearance);
+      assert.equal(root.dataset.theme,"dark");
+    }
     assert.equal(frameReads,previousFrameReads);
     systemDark=false;
     applyAppearance(classic);

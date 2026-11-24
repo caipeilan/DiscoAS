@@ -3,6 +3,7 @@ export const skins = [
   { id: "curry-udon", label: "咖喱乌冬面" },
   { id: "indigestion", label: "消化不良" },
   { id: "moonlight-debussy", label: "月光-德彪西" },
+  { id: "avogado6", label: "阿伏伽德罗" },
 ] as const;
 
 export type SkinId = (typeof skins)[number]["id"];

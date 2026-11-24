@@ -17,7 +17,7 @@ test("floating cover scale and independent media controls retain their wire iden
 });
 
 test("skin IDs survive settings, dock and drag snapshots without changing legacy palettes", () => {
-  for (const skin of ["classic", "curry-udon", "indigestion", "moonlight-debussy"]) {
+  for (const skin of ["classic", "curry-udon", "indigestion", "moonlight-debussy", "avogado6"]) {
     const gui = { skin, night_mode: true, font_size: 18,
       card: { background: "#123456", background_hover: "#234567", border: "#345678", font_color: "#ffffff" } };
     for (const wire of [{ guiSettings: gui }, { gui }]) {
@@ -28,7 +28,7 @@ test("skin IDs survive settings, dock and drag snapshots without changing legacy
       assert.deepEqual(encodeDesktopArgs("snapshot", decoded), wire);
     }
   }
-  assert.deepEqual(encodeDesktopArgs("save_gui_preferences", { settings: { skin: "classic" } }), { settings: { skin: "classic" } });
+  assert.deepEqual(encodeDesktopArgs("save_gui_preferences", { settings: { skin: "avogado6" } }), { settings: { skin: "avogado6" } });
 });
 
 test("old settings and source identities roundtrip without changing persisted/wire keys", () => {

@@ -39,6 +39,8 @@ pub enum Skin {
     Indigestion,
     #[serde(rename = "moonlight-debussy")]
     MoonlightDebussy,
+    #[serde(rename = "avogado6")]
+    Avogado6,
     #[default]
     #[serde(other, rename = "classic")]
     Classic,
@@ -317,6 +319,7 @@ mod tests {
             ("curry-udon", Skin::CurryUdon),
             ("indigestion", Skin::Indigestion),
             ("moonlight-debussy", Skin::MoonlightDebussy),
+            ("avogado6", Skin::Avogado6),
             ("unknown-skin", Skin::Classic),
         ] {
             value["skin"] = name.into();
@@ -324,6 +327,14 @@ mod tests {
             assert_eq!(gui.skin, expected);
             assert_eq!(gui.card.background, "#abcdef");
             assert_eq!(gui.font_size, 18.5);
+            assert_eq!(
+                serde_json::to_value(gui.skin).unwrap(),
+                if expected == Skin::Classic {
+                    "classic"
+                } else {
+                    name
+                }
+            );
             assert_eq!(
                 serde_json::from_value::<GuiSetting>(serde_json::to_value(&gui).unwrap()).unwrap(),
                 gui
