@@ -196,6 +196,7 @@
 ) {
   border-radius: 0;
 }
+:root[data-skin="moonlight-debussy"] .hand-card::after { border-radius: 0; }
 :root[data-skin="moonlight-debussy"] .button { min-height: 34px; }
 :root[data-skin="moonlight-debussy"] :is(.library-list, .library-selection) input[type="checkbox"] {
   appearance: none;
