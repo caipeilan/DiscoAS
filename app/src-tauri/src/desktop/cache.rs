@@ -93,12 +93,13 @@ pub async fn clear_cache(
 ) -> Result<(), String> {
     let _guard = cache.operation.lock().await;
     cache.clear_caches().await?;
+    let root = crate::paths::user_data_dir(&app).map_err(|error| error.to_string())?;
+    discoas_core::image_cache::clear_history_thumbnails(&root.join("history/covers"))
+        .map_err(|error| error.to_string())?;
     super::hand_discovery::cache(&app)
         .invalidate_preloads()
         .await;
-    crate::services::library::clear_summaries(
-        &crate::paths::user_data_dir(&app).map_err(|e| e.to_string())?,
-    );
+    crate::services::library::clear_summaries(&root);
     super::hand::clear_prepared(&app);
     let _ = app.emit("cache-cleared", ());
     Ok(())

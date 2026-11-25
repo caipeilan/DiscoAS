@@ -59,3 +59,16 @@ test("history artwork is decoded once per page and failed images retain the plac
   assert.equal(result[0], covers[0]); assert.equal(result[1], covers[1]);
   assert.equal(result[2].coverDataUri, null); assert.equal(covers[2].coverDataUri, "broken");
 });
+
+test("history artwork can paint a decoded cover before the rest of the batch", async () => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const ready = [];
+  const covers = ["slow", "fast"].map((coverDataUri, index) => ({ platform: "Spotify", songId: String(index), coverDataUri }));
+  const task = prepareHistoryCovers(covers, src => src === "slow" ? slow : Promise.resolve(), cover => ready.push(cover.songId));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ready, ["1"]);
+  release();
+  assert.deepEqual(await task, covers);
+  assert.deepEqual(ready, ["1", "0"]);
+});

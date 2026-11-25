@@ -10,8 +10,9 @@ use crate::{
     hand::{HandStore, StoredHandCard},
     history::{HistoryEntry, HistorySnapshot, HistoryStore},
     image_cache::{
-        library_key, prepare_batch_covers, prepare_song_cover, read_library_cover_cached,
-        save_library_covers,
+        history_source_cover, history_thumbnail, library_key, prepare_batch_covers, prepare_song_cover,
+        read_library_cover_cached, save_history_thumbnails, save_library_covers, stored_history_source,
+        HistoryThumbnailEncoder, HistoryThumbnailWrite,
     },
     model::{
         CanonicalSongMetadata, DiscoveryStateDto, HistoryCoverDto, HistoryIdentity,
@@ -65,6 +66,7 @@ struct PreparedHistoryCover {
     detail: Option<crate::platforms::SongDetail>,
     bytes: Option<Arc<[u8]>>,
     data: Option<Arc<str>>,
+    thumbnail: Option<HistoryThumbnailWrite>,
 }
 impl SamplingInputs {
     fn remaining(&self) -> u32 {
@@ -1163,6 +1165,22 @@ impl DiscoveryService {
         &self,
         identities: &[HistoryIdentity],
     ) -> Result<Vec<HistoryCoverDto>, String> {
+        self.history_artwork(identities, None).await
+    }
+
+    pub async fn history_thumbnails(
+        &self,
+        identities: &[HistoryIdentity],
+        encode: HistoryThumbnailEncoder,
+    ) -> Result<Vec<HistoryCoverDto>, String> {
+        self.history_artwork(identities, Some(encode)).await
+    }
+
+    async fn history_artwork(
+        &self,
+        identities: &[HistoryIdentity],
+        encode: Option<HistoryThumbnailEncoder>,
+    ) -> Result<Vec<HistoryCoverDto>, String> {
         let wanted: HashSet<_> = identities
             .iter()
             .map(|id| (id.platform.clone(), id.song_id.clone()))
@@ -1176,6 +1194,8 @@ impl DiscoveryService {
             return Err("发现记录已改变，请刷新后重试".into());
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let image_epoch = self.cache.image_epoch();
+        let root = self.store.root().join("history/covers");
         let mut requested = identities.iter();
         let mut prepared = Vec::new();
         let mut prepared_bytes = 0usize;
@@ -1193,10 +1213,10 @@ impl DiscoveryService {
             let [a, b, c, d] = group;
             let result = tokio::time::timeout_at(deadline, async {
                 tokio::join!(
-                    self.prepare_history_cover(a, &rows),
-                    self.prepare_history_cover(b, &rows),
-                    self.prepare_history_cover(c, &rows),
-                    self.prepare_history_cover(d, &rows)
+                    self.prepare_history_cover(a, &rows, &root, encode, image_epoch),
+                    self.prepare_history_cover(b, &rows, &root, encode, image_epoch),
+                    self.prepare_history_cover(c, &rows, &root, encode, image_epoch),
+                    self.prepare_history_cover(d, &rows, &root, encode, image_epoch)
                 )
             })
             .await;
@@ -1216,17 +1236,16 @@ impl DiscoveryService {
             }
         }
         let mut covers = Vec::new();
-        for cover in &prepared {
-            if let Some(bytes) = cover.bytes.clone() {
-                covers.push((
-                    library_key(&cover.row.platform, "song", &cover.row.song_id),
-                    bytes,
-                ));
+        if encode.is_none() {
+            for cover in &prepared {
+                if let Some(bytes) = cover.bytes.clone() {
+                    covers.push((library_key(&cover.row.platform, "song", &cover.row.song_id), bytes));
+                }
             }
+            // Legacy callers can read the original archive as soon as their request returns.
+            save_library_covers(&root, &covers)?;
+            covers.clear();
         }
-        // Cover files are content addressed; writing them before the operation
-        // lock cannot restore or change a history row.
-        save_library_covers(&self.store.root().join("history/covers"), &covers)?;
         let _guard = self.cache.operation.lock().await;
         let current_rows =
             if self.history.version().map_err(|e| e.to_string())? == version {
@@ -1236,18 +1255,30 @@ impl DiscoveryService {
             };
         let mut repairs = Vec::new();
         let mut prepared_data = HashMap::new();
+        let mut thumbnails = HashMap::new();
         for PreparedHistoryCover {
             row,
             detail,
-            bytes: _,
+            bytes,
             data,
+            thumbnail,
         } in prepared
         {
             let key = (row.platform.clone(), row.song_id.clone());
             if current_rows.get(&key) != Some(&row) {
                 continue;
             }
-            prepared_data.insert(key, data);
+            if encode.is_none() || image_epoch == self.cache.image_epoch() {
+                prepared_data.insert(key, data);
+                if let Some((key, bytes)) = thumbnail {
+                    thumbnails.insert(key, bytes);
+                }
+                if encode.is_some() {
+                    if let Some(bytes) = bytes {
+                        covers.push((library_key(&row.platform, "song", &row.song_id), bytes));
+                    }
+                }
+            }
             if let Some(detail) = detail {
                 repairs.push((row, detail));
             }
@@ -1258,12 +1289,38 @@ impl DiscoveryService {
                 .repair_cover_metadata(&mut current, &repairs)
                 .map_err(|e| e.to_string())?;
         }
-        for id in identities {
-            let key = (id.platform.clone(), id.song_id.clone());
-            if !prepared_data.contains_key(&key) && current_rows.contains_key(&key) {
-                let data = read_library_cover_cached(&self.cache, &self.store.root().join("history/covers"), &library_key(&id.platform, "song", &id.song_id)).await;
-                prepared_data.insert(key, data);
+        if encode.is_none() {
+            for id in identities {
+                let key = (id.platform.clone(), id.song_id.clone());
+                if !prepared_data.contains_key(&key) && current_rows.contains_key(&key) {
+                    let data = read_library_cover_cached(&self.cache, &root, &library_key(&id.platform, "song", &id.song_id)).await;
+                    prepared_data.insert(key, data);
+                }
             }
+        } else if !covers.is_empty() || !thumbnails.is_empty() {
+            // Cold artwork can reach the page before its atomic disk writes complete.
+            // Recheck both stamps so a late writer cannot repopulate cleared or replaced data.
+            let history = HistoryStore::new(self.store.root());
+            let version = history.version().map_err(|e| e.to_string())?;
+            let cache = self.cache.clone();
+            let thumbnail_root = root.clone();
+            tokio::spawn(async move {
+                let _guard = cache.operation.lock().await;
+                if image_epoch != cache.image_epoch() {
+                    return;
+                }
+                let rows_match = history.version().ok() == Some(version)
+                    || cache.history_rows(&history, &wanted).is_ok_and(|(_, rows)| rows == current_rows);
+                if rows_match {
+                    let result = tokio::task::spawn_blocking(move || {
+                        save_library_covers(&thumbnail_root, &covers)?;
+                        save_history_thumbnails(&thumbnail_root, thumbnails)
+                    }).await;
+                    if !matches!(result, Ok(Ok(()))) {
+                        eprintln!("历史缩略图缓存写入失败");
+                    }
+                }
+            });
         }
         let mut bytes = 0usize;
         Ok(identities
@@ -1291,18 +1348,27 @@ impl DiscoveryService {
         &self,
         identity: Option<&HistoryIdentity>,
         rows: &HashMap<(String, String), HistoryEntry>,
+        root: &Path,
+        encode: Option<HistoryThumbnailEncoder>,
+        epoch: u64,
     ) -> Option<PreparedHistoryCover> {
         let identity = identity?;
         let row = rows
             .get(&(identity.platform.clone(), identity.song_id.clone()))?
             .clone();
         let key = library_key(&row.platform, "song", &row.song_id);
-        if let Some(data) = read_library_cover_cached(&self.cache, &self.store.root().join("history/covers"), &key).await {
+        if let Some(encode) = encode {
+            if let Some(bytes) = stored_history_source(root, &key).await {
+                let (data, thumbnail) = history_thumbnail(&self.cache, root, bytes, encode, epoch).await;
+                return Some(PreparedHistoryCover { row, detail: None, bytes: None, data, thumbnail });
+            }
+        } else if let Some(data) = read_library_cover_cached(&self.cache, root, &key).await {
             return Some(PreparedHistoryCover {
                 row,
                 detail: None,
                 bytes: None,
                 data: Some(data),
+                thumbnail: None,
             });
         }
         tokio::time::timeout(Duration::from_secs(8), async {
@@ -1329,9 +1395,18 @@ impl DiscoveryService {
             let url = detail.as_ref().map_or(row.cover_url.as_str(), |detail| {
                 detail.album_pic_url.as_str()
             });
-            let data = prepare_song_cover(&self.cache, url).await.ok().flatten();
-            let bytes = self.cache.get_image(url).await;
-            Some(PreparedHistoryCover { row, detail, bytes, data })
+            if let Some(encode) = encode {
+                let bytes = history_source_cover(&self.cache, url, epoch).await;
+                let (data, thumbnail) = match &bytes {
+                    Some(bytes) => history_thumbnail(&self.cache, root, bytes.clone(), encode, epoch).await,
+                    None => (None, None),
+                };
+                Some(PreparedHistoryCover { row, detail, bytes, data, thumbnail })
+            } else {
+                let data = prepare_song_cover(&self.cache, url).await.ok().flatten();
+                let bytes = self.cache.get_image(url).await;
+                Some(PreparedHistoryCover { row, detail, bytes, data, thumbnail: None })
+            }
         })
         .await
         .ok()
@@ -2992,6 +3067,52 @@ mod tests {
             .history_covers(&vec![ids[0].clone(); 65])
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn history_thumbnails_reuse_content_after_restart_and_preserve_existing_originals() {
+        let fixture = Fixture::new();
+        fixture.settings(false);
+        fixture.source();
+        let service = fixture.service(Cache::new());
+        let batch = service.discover(false).await.unwrap();
+        service.record_discovery_displayed(&identities(&batch.songs)).await.unwrap();
+        let ids: Vec<_> = service.history().unwrap().into_iter().map(|row| HistoryIdentity {
+            platform: row.platform, song_id: row.song_id,
+        }).collect();
+        let root = fixture.0.join("history/covers");
+        let mut source = b"\xff\xd8\xff\x01".to_vec();
+        source.resize(256, 42);
+        for id in &ids {
+            crate::image_cache::save_library_cover(&root, &library_key(&id.platform, "song", &id.song_id), &source).unwrap();
+        }
+        let encode = |_: &[u8], edge| {
+            assert_eq!(edge, 160);
+            Some(b"\xff\xd8\xff\x02".to_vec())
+        };
+        let first = service.history_thumbnails(&ids, encode).await.unwrap();
+        let variants = || std::fs::read_dir(&root).unwrap().flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("history-thumb-v1-")).count();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while variants() != 1 { tokio::time::sleep(Duration::from_millis(10)).await; }
+        }).await.unwrap();
+        let restarted = fixture.service(Cache::new());
+        let warm = restarted.history_thumbnails(&ids, |_, _| panic!("cached artwork was encoded again")).await.unwrap();
+        assert_eq!(serde_json::to_value(&first).unwrap(), serde_json::to_value(warm).unwrap());
+        assert_eq!(variants(), 1);
+        let legacy = restarted.history_covers(&ids).await.unwrap();
+        assert!(legacy.iter().zip(&first).all(|(original, thumb)| original.cover_data_uri.as_ref().unwrap().len() > thumb.cover_data_uri.as_ref().unwrap().len()));
+        source[4] = 10;
+        crate::image_cache::save_library_cover(&root, &library_key(&ids[0].platform, "song", &ids[0].song_id), &source).unwrap();
+        let changed = restarted.history_thumbnails(&ids[..1], |_, _| Some(b"\xff\xd8\xff\x03".to_vec())).await.unwrap();
+        assert_ne!(changed[0].cover_data_uri, first[0].cover_data_uri);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while variants() != 2 { tokio::time::sleep(Duration::from_millis(10)).await; }
+        }).await.unwrap();
+        assert_eq!(variants(), 2);
+        crate::image_cache::clear_history_thumbnails(&root).unwrap();
+        assert_eq!(variants(), 0);
+        assert!(restarted.history_covers(&ids).await.unwrap().iter().all(|cover| cover.cover_data_uri.is_some()));
     }
 
     #[tokio::test]

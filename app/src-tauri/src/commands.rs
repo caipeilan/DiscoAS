@@ -396,6 +396,20 @@ pub async fn get_history_covers(
 }
 
 #[tauri::command]
-pub async fn get_history_cover_page(app: tauri::AppHandle, cache: tauri::State<'_, Arc<Cache>>, identities: Vec<HistoryIdentity>) -> Result<discoas_core::model::HistoryCoverPage, String> {
+pub async fn get_history_cover_page(
+    app: tauri::AppHandle,
+    cache: tauri::State<'_, Arc<Cache>>,
+    identities: Vec<HistoryIdentity>,
+    thumbnail: Option<bool>,
+) -> Result<discoas_core::model::HistoryCoverPage, String> {
+    #[cfg(windows)]
+    if thumbnail == Some(true) {
+        return discovery_service(&app, cache.inner())?
+            .history_thumbnails(&identities, crate::image_cache::history_thumbnail)
+            .await
+            .map(Into::into);
+    }
+    #[cfg(not(windows))]
+    let _ = thumbnail;
     get_history_covers(app, cache, identities).await.map(Into::into)
 }

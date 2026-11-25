@@ -10,6 +10,8 @@ use std::{
 };
 
 const DISK_BUDGET: u64 = 128 * 1024 * 1024;
+const HISTORY_THUMB_PREFIX: &str = "history-thumb-v1-";
+const HISTORY_THUMB_EDGE: u32 = 160;
 static CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
@@ -124,6 +126,15 @@ pub async fn prepare_song_cover(cache: &Arc<Cache>, url: &str) -> Result<Option<
     if let Some(image) = cache.get_prepared_image(&image_key).await {
         return Ok(image.data_uri.clone());
     }
+    let bytes = fetch_song_cover(cache, url, memory_epoch, true).await?;
+    if crate::platforms::local::is_cover_reference(url) && image_mime(&bytes).is_none() {
+        return Ok(None);
+    }
+    let image = cache.cache_prepared_image_at(image_key, bytes, memory_epoch).await;
+    Ok(image.data_uri.clone())
+}
+
+async fn fetch_song_cover(cache: &Arc<Cache>, url: &str, memory_epoch: u64, keep_download: bool) -> Result<Vec<u8>, String> {
     let disk = cache.image_disk();
     let disk_epoch = disk.as_ref().map(|disk| disk.epoch());
     let disk_key = song_cache_key(url);
@@ -131,19 +142,112 @@ pub async fn prepare_song_cover(cache: &Arc<Cache>, url: &str) -> Result<Option<
         let key = disk_key.clone();
         tokio::task::spawn_blocking(move || disk.read(&key)).await.ok().flatten()
     } else { None };
-    let bytes = match cached { Some(bytes) => bytes, None => {
+    Ok(match cached { Some(bytes) => bytes, None => {
         let bytes = download(url).await?;
-        if let (Some(disk), Some(epoch)) = (disk.filter(|_| cache.image_epoch() == memory_epoch), disk_epoch) {
+        if let (Some(disk), Some(epoch)) = (disk.filter(|_| keep_download && cache.image_epoch() == memory_epoch), disk_epoch) {
             let data = bytes.clone();
             let _ = tokio::task::spawn_blocking(move || disk.write(&disk_key, &data, epoch)).await;
         }
         bytes
-    }};
-    if crate::platforms::local::is_cover_reference(url) && image_mime(&bytes).is_none() {
-        return Ok(None);
+    }})
+}
+
+pub(crate) async fn history_source_cover(cache: &Arc<Cache>, url: &str, epoch: u64) -> Option<Arc<[u8]>> {
+    if url.is_empty() || cache.image_epoch() != epoch {
+        return None;
     }
-    let image = cache.cache_prepared_image_at(image_key, bytes, memory_epoch).await;
-    Ok(image.data_uri.clone())
+    if let Some(bytes) = cache.get_image(url).await {
+        return Some(bytes);
+    }
+    let lock = cache.image_request_lock(url).await;
+    let _guard = lock.lock().await;
+    if let Some(bytes) = cache.get_image(url).await {
+        return Some(bytes);
+    }
+    let remote = url.starts_with("http://") || url.starts_with("https://");
+    let bytes = fetch_song_cover(cache, url, epoch, remote).await.ok()?;
+    image_mime(&bytes)?;
+    Some(bytes.into())
+}
+
+pub(crate) async fn stored_history_source(root: &Path, key: &str) -> Option<Arc<[u8]>> {
+    let path = disk_path(root, key);
+    let bytes = tokio::task::spawn_blocking(move || read_local(&path)).await.ok()?.ok()?;
+    image_mime(&bytes)?;
+    Some(bytes.into())
+}
+
+pub type HistoryThumbnailEncoder = fn(&[u8], u32) -> Option<Vec<u8>>;
+pub(crate) type HistoryThumbnailWrite = (String, Arc<[u8]>);
+
+pub(crate) async fn history_thumbnail(
+    cache: &Arc<Cache>,
+    root: &Path,
+    source: Arc<[u8]>,
+    encode: HistoryThumbnailEncoder,
+    epoch: u64,
+) -> (Option<Arc<str>>, Option<HistoryThumbnailWrite>) {
+    let key = format!("{HISTORY_THUMB_PREFIX}{:x}", md5::compute(&source));
+    let path = root.join(format!("{key}.cover"));
+    let memory = format!("{}/{key}", root.display());
+    let lock = cache.image_request_lock(&memory).await;
+    let _guard = lock.lock().await;
+    if let Some(image) = cache.get_prepared_image(&memory).await {
+        let write = (!path.is_file()).then(|| (key, image.bytes.clone()));
+        return (image.data_uri.clone(), write);
+    }
+    let input = source.clone();
+    let encoded = tokio::task::spawn_blocking(move || {
+        if let Ok(bytes) = read_local(&path) {
+            if image_mime(&bytes).is_some() {
+                return Some((bytes, false));
+            }
+        }
+        let bytes = encode(&input, HISTORY_THUMB_EDGE)?;
+        (bytes.len() < input.len() && image_mime(&bytes).is_some()).then_some((bytes, true))
+    }).await.ok().flatten();
+    if let Some((bytes, needs_write)) = encoded {
+        let image = cache.cache_prepared_image_at(memory, bytes, epoch).await;
+        let write = needs_write.then(|| (key, image.bytes.clone()));
+        (image.data_uri.clone(), write)
+    } else {
+        // Small or unsupported originals are still usable without retaining a second copy.
+        (data_uri(&source).map(Arc::from), None)
+    }
+}
+
+pub(crate) fn save_history_thumbnails(
+    root: &Path,
+    covers: std::collections::HashMap<String, Arc<[u8]>>,
+) -> Result<(), String> {
+    if covers.is_empty() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    for (key, bytes) in covers {
+        let path = root.join(format!("{key}.cover"));
+        crate::storage::atomic_write(&path, &bytes).map_err(|e| e.to_string())?;
+    }
+    prune(root, Path::new(""), DISK_BUDGET).map_err(|e| e.to_string())
+}
+
+pub fn clear_history_thumbnails(root: &Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_str().and_then(|name| name.strip_prefix(HISTORY_THUMB_PREFIX))
+            .and_then(|name| name.strip_suffix(".cover"))
+            .is_some_and(|key| key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            && entry.file_type()?.is_file()
+        {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn memory_key(url: &str) -> String {
@@ -232,12 +336,13 @@ fn prune(root: &Path, keep: &Path, budget: u64) -> std::io::Result<()> {
         }
         let metadata = entry.metadata()?;
         if metadata.is_file() {
-            entries.push((metadata.modified().ok(), metadata.len(), entry.path()));
+            let original = !entry.file_name().to_string_lossy().starts_with(HISTORY_THUMB_PREFIX);
+            entries.push((original, metadata.modified().ok(), metadata.len(), entry.path()));
         }
     }
-    let mut total: u64 = entries.iter().map(|e| e.1).sum();
-    entries.sort_by_key(|e| e.0);
-    for (_, size, path) in entries {
+    let mut total: u64 = entries.iter().map(|e| e.2).sum();
+    entries.sort_by_key(|e| (e.0, e.1));
+    for (_, _, size, path) in entries {
         if total <= budget {
             break;
         }

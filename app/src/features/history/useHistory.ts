@@ -5,7 +5,7 @@ import { call, getDiscoveryHistory, getHistoryCovers, mutateDiscoveryHistory, on
 import { currentLocale, errorText, t } from "../../i18n";
 import { prepareHistoryCovers } from "../../prepareCovers";
 import { historyArtworkCache, cacheHistoryCovers, filterHistory, historySearchIndex, historyCoverKey, historyIdentity, historyKey, historyPage, needsHistoryMetadata,
-  retainedHistorySelection, type HistoryFilter } from "./historyModel";
+  HISTORY_PAGE_SIZE, retainedHistorySelection, type HistoryFilter } from "./historyModel";
 
 type Identity = { platform: string; songId: string };
 type Confirmation = { kind: "clear" } | { kind: "delete"; identities: Identity[] };
@@ -24,7 +24,7 @@ export function useHistory() {
   const [confirming, setConfirming] = useState<Confirmation | null>(null);
   const [error, setError] = useState("");
   const [page, setPage] = useState(0);
-  const [covers, setCovers] = useState<Map<string, string | null>>(historyArtworkCache.snapshot());
+  const [covers, setCovers] = useState(() => historyArtworkCache.snapshot());
   const [snapshotVersion, setSnapshotVersion] = useState(0);
   const revision = useRef(0);
   const mounted = useRef(true);
@@ -37,9 +37,13 @@ export function useHistory() {
   const selectAll = useRef<HTMLInputElement>(null);
   const locale = currentLocale();
   const labels = useMemo(() => Object.fromEntries(platforms.map((platform) => [platform.id, t(platform.label)])), [locale]);
-  const searchIndex = useMemo(() => historySearchIndex(entries, labels), [entries, labels]);
+  const searching = Boolean(query.trim());
+  const searchIndex = useMemo(() => searching ? historySearchIndex(entries, labels) : undefined, [entries, labels, searching]);
   const visible = useMemo(() => filterHistory(entries, query, filter, labels, searchIndex), [entries, query, filter, labels, searchIndex]);
   const { pageCount, currentPage, rows } = useMemo(() => historyPage(visible, page), [visible, page]);
+  const pageCoverKeys = useMemo(() => new Set(rows.map(historyCoverKey)), [rows]);
+  const currentCoverKeys = useRef(pageCoverKeys);
+  currentCoverKeys.current = pageCoverKeys;
   const selectedEntries = useMemo(() => selected.size ? entries.filter((entry) => selected.has(historyKey(entry))) : [], [entries, selected]);
   const visibleSelectedCount = useMemo(() => selected.size ? visible.filter((entry) => selected.has(historyKey(entry))).length : 0, [visible, selected]);
   const allVisibleSelected = visible.length > 0 && visibleSelectedCount === visible.length;
@@ -90,6 +94,7 @@ export function useHistory() {
 
   useEffect(() => {
     mounted.current = true;
+    historyArtworkCache.enter();
     let active = true;
     let unlisten: (() => void) | undefined;
     // Subscribe before reading, so writes during the initial request cannot be missed.
@@ -100,7 +105,10 @@ export function useHistory() {
       unlisten = remove;
       void refresh();
     }).catch(() => { if (active) void refresh(); });
-    return () => { active = false; mounted.current = false; unlisten?.(); revision.current++; request.current++; };
+    return () => {
+      active = false; mounted.current = false; unlisten?.(); revision.current++; request.current++;
+      historyArtworkCache.leave(currentCoverKeys.current);
+    };
   }, [applyRecords, refresh]);
   useEffect(() => {
     let active = true, stop = () => {};
@@ -124,9 +132,13 @@ export function useHistory() {
     if (selectAll.current) selectAll.current.indeterminate = visibleSelectedCount > 0 && !allVisibleSelected;
   }, [visibleSelectedCount, allVisibleSelected]);
   // Fetch only the current page. Old responses cannot restore deleted rows or overwrite a new snapshot.
-  const pageCoverSignature = rows.map(historyCoverKey).join("\n");
+  const pageCoverSignature = useMemo(() => [...pageCoverKeys].join("\n"), [pageCoverKeys]);
+  const nearbyCoverSignature = useMemo(() => visible
+    .slice(Math.max(0, currentPage - 1) * HISTORY_PAGE_SIZE, (currentPage + 2) * HISTORY_PAGE_SIZE)
+    .map(historyCoverKey).join("\n"), [visible, currentPage]);
   useEffect(() => {
-    const visibleKeys = new Set(rows.map(historyCoverKey));
+    const visibleKeys = currentCoverKeys.current;
+    historyArtworkCache.retain(new Set(nearbyCoverSignature ? nearbyCoverSignature.split("\n") : []));
     const available = new Map([...historyArtworkCache.snapshot(), ...covers]);
     setCovers(cacheHistoryCovers(available, new Map(), visibleKeys, 0));
     const uncached = rows.filter((entry) => !available.has(historyCoverKey(entry)));
@@ -134,18 +146,23 @@ export function useHistory() {
     const stamp = revision.current;
     const current = ++request.current;
     let active = true;
-    historyArtworkCache.load(uncached, identities => getHistoryCovers(identities).then(prepareHistoryCovers)).then((results) => {
-      if (!active || !mounted.current || stamp !== revision.current || current !== request.current) return;
+    const currentRequest = () => active && mounted.current && stamp === revision.current && current === request.current;
+    const keysById = new Map(uncached.map(entry => [historyKey(entry), historyCoverKey(entry)]));
+    historyArtworkCache.load(uncached, identities => getHistoryCovers(identities).then(results => prepareHistoryCovers(results, undefined, result => {
+      const key = keysById.get(historyKey(result));
+      if (key && currentRequest()) setCovers(previous => new Map(previous).set(key, result.coverDataUri));
+    }))).then((results) => {
+      if (!currentRequest()) return;
       const resolved = new Map(results.map((result) => [historyKey(result), result.coverDataUri]));
       setCovers((previous) => {
         const incoming = new Map(uncached.map((entry) => [historyCoverKey(entry), resolved.get(historyKey(entry)) ?? null]));
         return cacheHistoryCovers(previous, incoming, visibleKeys, 0);
       });
     }).catch((failure) => {
-      if (active && mounted.current && stamp === revision.current && current === request.current) setError(errorText(failure));
+      if (currentRequest()) setError(errorText(failure));
     });
     return () => { active = false; };
-  }, [pageCoverSignature, loading, mutating, snapshotVersion]);
+  }, [pageCoverSignature, nearbyCoverSignature, loading, mutating, snapshotVersion]);
 
   const mutate = async (identities: Identity[], action: "delete" | "discovered" | "selected", value?: boolean) => {
     if (busy.current || !identities.length) return;

@@ -208,7 +208,7 @@ export const replaceDiscoverySong = (args: PlaySongArgs, batchEpoch: number) =>
 export const mutateDiscoveryHistory = (mutation: HistoryMutation, source?: string) =>
   call<HistoryEntry[]>("mutate_discovery_history", { mutation, source });
 export const getHistoryCovers = (identities: HistoryIdentity[]) =>
-  call<HistoryCoverPage>("get_history_cover_page", { identities }).then(expandHistoryCoverPage);
+  call<HistoryCoverPage>("get_history_cover_page", { identities, thumbnail: true }).then(expandHistoryCoverPage);
 export const endDiscoveryPreview = () => call<void>("end_discovery_preview");
 export const setPreviewCloseRect = (rect: PreviewCloseRect) => call<void>("set_preview_close_rect", { rect });
 export const listenDiscoveryState = (handler: (state: DiscoveryState) => void) =>

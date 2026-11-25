@@ -6,14 +6,21 @@ const decodeImage = async (src: string) => {
 };
 
 /** History keeps its placeholder until decoding succeeds, sharing repeated artwork within a page. */
-export async function prepareHistoryCovers(covers: HistoryCover[], decode = decodeImage): Promise<HistoryCover[]> {
+export async function prepareHistoryCovers(covers: HistoryCover[], decode = decodeImage, onReady?: (cover: HistoryCover) => void): Promise<HistoryCover[]> {
   const requests = new Map<string, Promise<boolean>>();
-  return Promise.all(covers.map(async cover => {
-    const src = cover.coverDataUri;
-    if (!src) return cover;
-    if (!requests.has(src)) requests.set(src, decode(src).then(() => true, () => false));
-    return await requests.get(src)! ? cover : { ...cover, coverDataUri: null };
-  }));
+  const prepared: HistoryCover[] = [];
+  for (let start = 0; start < covers.length; start += 6) {
+    const batch = await Promise.all(covers.slice(start, start + 6).map(async cover => {
+      const src = cover.coverDataUri;
+      if (!src) return cover;
+      if (!requests.has(src)) requests.set(src, decode(src).then(() => true, () => false));
+      if (!await requests.get(src)!) return { ...cover, coverDataUri: null };
+      onReady?.(cover);
+      return cover;
+    }));
+    prepared.push(...batch);
+  }
+  return prepared;
 }
 export async function prepareCovers(
   songs: Song[],

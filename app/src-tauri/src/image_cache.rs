@@ -3,6 +3,11 @@ use crate::core::cache::Cache;
 pub use discoas_core::image_cache::library_key;
 use std::sync::Arc;
 
+#[cfg(windows)]
+mod thumbnail;
+#[cfg(windows)]
+pub(crate) use thumbnail::history_thumbnail;
+
 fn cover_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     crate::paths::cover_pic_dir(app)
         .map(|path| path.join("library"))

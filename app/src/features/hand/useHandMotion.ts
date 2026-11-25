@@ -23,19 +23,21 @@ export function useHandMotion(context: MotionContext) {
     arrivalPlayed, arrivalMotion, arrivalDrawing, returning, markArrivalReady } = context;
   useLayoutEffect(() => {
     if (!cardsMounted) return;
+    const generation = hidden ? accepted.current : snapshot.generation;
     const node = stage.current;
     node?.setAttribute("data-compositing", "");
     let cancelled = false;
     const frame = requestAnimationFrame(() => {
+      if (accepted.current !== generation) return;
       const animations = node?.getAnimations({ subtree: true }) ?? [];
       void Promise.all(animations.map((a) => a.finished.catch(() => {}))).then(() => {
-        if (cancelled) return;
+        if (cancelled || accepted.current !== generation) return;
         node?.removeAttribute("data-compositing");
         if (phase === "closed" && (hidden || !snapshot.expanded)) setCardsMounted(false);
       });
     });
     return () => { cancelled = true; cancelAnimationFrame(frame); node?.removeAttribute("data-compositing"); };
-  }, [phase, snapshot.expanded, hidden, cardsMounted, poses]);
+  }, [phase, snapshot.generation, snapshot.expanded, hidden, cardsMounted, poses, accepted]);
 
   useEffect(() => {
     if (!snapshot.generation || hidden) return;

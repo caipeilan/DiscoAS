@@ -24,6 +24,7 @@ export class HistoryReadCache {
 export const HISTORY_PAGE_SIZE = 25;
 const HISTORY_COVER_CACHE_SIZE = 100;
 const HISTORY_COVER_CACHE_CHARACTERS = 16 * 1024 * 1024;
+const HISTORY_COVER_RETENTION_MS = 4000;
 export const historyKey = (entry: Pick<HistoryEntry, "platform" | "songId">) => JSON.stringify([entry.platform, entry.songId]);
 export const historyIdentity = (entry: Pick<HistoryEntry, "platform" | "songId">) => ({ platform: entry.platform, songId: entry.songId });
 
@@ -100,7 +101,27 @@ export class HistoryArtworkCache {
   private pending = new Map<string, Promise<HistoryCover[]>>();
   private epoch = 0;
   private limit = HISTORY_COVER_CACHE_CHARACTERS;
+  private releaseTimer: ReturnType<typeof setTimeout> | undefined;
   snapshot() { return new Map(this.covers); }
+  enter() {
+    if (this.releaseTimer !== undefined) clearTimeout(this.releaseTimer);
+    this.releaseTimer = undefined;
+  }
+  leave(keys: Set<string>) {
+    this.enter();
+    this.invalidateRequests();
+    this.retain(keys);
+    indexedEntries = undefined;
+    retainedIndex = new Map();
+    if (this.covers.size) {
+      this.releaseTimer = setTimeout(() => {
+        this.releaseTimer = undefined;
+        this.retain(new Set());
+      }, HISTORY_COVER_RETENTION_MS);
+    } else {
+      this.retain(new Set());
+    }
+  }
   retain(keys: Set<string>) {
     if (!keys.size) { indexedEntries = undefined; retainedIndex = new Map(); }
     this.allowed = keys;
@@ -111,7 +132,7 @@ export class HistoryArtworkCache {
     this.covers = cacheHistoryCovers(this.covers, new Map(), new Set(), this.limit);
   }
   invalidateRequests() { this.epoch++; this.pending.clear(); }
-  clear() { this.invalidateRequests(); this.covers.clear(); this.allowed.clear(); indexedEntries = undefined; retainedIndex = new Map(); }
+  clear() { this.enter(); this.invalidateRequests(); this.covers.clear(); this.allowed.clear(); indexedEntries = undefined; retainedIndex = new Map(); }
   load(rows: HistoryEntry[], read: (identities: HistoryIdentity[]) => Promise<HistoryCover[]>) {
     const key = rows.map(historyCoverKey).join("\n");
     const existing = this.pending.get(key);

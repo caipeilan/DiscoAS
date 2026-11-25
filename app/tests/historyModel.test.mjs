@@ -6,7 +6,7 @@ import ts from "typescript";
 const compiled = ts.transpileModule(fs.readFileSync(new URL("../src/features/history/historyModel.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
 }).outputText;
-const { HistoryReadCache, HistoryArtworkCache, historyArtworkCache, expandHistoryCoverPage, cacheHistoryCovers, filterHistory, historySearchIndex, historySearchText, historyPage, historyKey, historyIdentity, historyCoverKey, retainedHistorySelection, needsHistoryMetadata } =
+const { HISTORY_PAGE_SIZE, HistoryReadCache, HistoryArtworkCache, historyArtworkCache, expandHistoryCoverPage, cacheHistoryCovers, filterHistory, historySearchIndex, historySearchText, historyPage, historyKey, historyIdentity, historyCoverKey, retainedHistorySelection, needsHistoryMetadata } =
   await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
 const record = (values = {}) => ({
   platform: "NeteaseCloudMusic", songId: "100", sourceId: "1", sourceKind: "playlist", title: "中文歌曲",
@@ -107,6 +107,23 @@ test("large history covers evict older artwork by encoded size while preserving 
   assert.deepEqual([...active.keys()], [...visible], "visible covers may exceed the retained cache budget rather than turn blank");
 });
 
+test("history keeps only the visible artwork on exit and blocks a retired response", async () => {
+  const cache = new HistoryArtworkCache();
+  const rows = ["one", "two", "late"].map(songId => record({ songId }));
+  const keys = rows.map(historyCoverKey);
+  cache.retain(new Set(keys));
+  const results = rows.map(({ platform, songId }) => ({ platform, songId, coverDataUri: songId }));
+  await cache.load(rows.slice(0, 2), async () => results.slice(0, 2));
+  let complete;
+  const request = cache.load(rows.slice(2), () => new Promise(resolve => { complete = resolve; }));
+  cache.leave(new Set(keys.slice(0, 1)));
+  cache.enter();
+  complete(results.slice(2));
+  await request;
+  assert.deepEqual([...cache.snapshot().keys()], keys.slice(0, 1));
+  cache.clear();
+});
+
 const compile = (path) => ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
 }).outputText;
@@ -132,7 +149,7 @@ async function historyController() {
   const react = {
     useState(initial) {
       const index = cursor++;
-      if (!(index in slots)) slots[index] = initial;
+      if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial;
       return [slots[index], (value) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
     },
     useRef(initial) {
@@ -183,7 +200,7 @@ async function historyController() {
   });
   globalThis.__historyTest = { react, bridge, platforms: [{ id: "NeteaseCloudMusic", label: "网易云音乐" }],
     currentLocale: () => "zh-CN", t: (message) => message, errorText: String, prepareHistoryCovers: async results => results,
-    historyArtworkCache: new HistoryArtworkCache(), cacheHistoryCovers, filterHistory, historySearchIndex, historySearchText, historyCoverKey, historyIdentity, historyKey, historyPage, needsHistoryMetadata, retainedHistorySelection };
+    historyArtworkCache: new HistoryArtworkCache(), cacheHistoryCovers, filterHistory, historySearchIndex, historySearchText, historyCoverKey, historyIdentity, historyKey, historyPage, HISTORY_PAGE_SIZE, needsHistoryMetadata, retainedHistorySelection };
   const { useHistory } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${Math.random()}`);
   return {
     load, repair, covers, edits, clearCount: () => clearCount,

@@ -173,6 +173,8 @@ export function useHandController() {
     }
     next = { ...next, cards: merged, cardOrder: undefined };
     setLayoutTransition(null);
+    const ids = new Set(next.cards.map(card => card.id));
+    const retiringCards = next.expanded ? retiringRef.current.filter(item => !ids.has(item.card.id)) : [];
     if (current.current.expanded && next.expanded && !unfolding.current && !busyRef.current && !next.arrival
       && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const oldPoses = new Map<string, CardPose>();
@@ -187,15 +189,10 @@ export function useHandController() {
       });
       if (changed) setLayoutTransition({ generation: next.generation, pending: true, poses: oldPoses,
         bounds: handLayoutTransitionBounds([...oldPoses.values(), ...targets]) });
-    }
-    const ids = new Set(next.cards.map(card => card.id));
-    const retiringCards = next.expanded ? retiringRef.current.filter(item => !ids.has(item.card.id)) : [];
-    if (current.current.expanded && next.expanded && !unfolding.current && !busyRef.current && !next.arrival
-      && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       for (const card of current.current.cards) {
         if (ids.has(card.id) || retiringCards.some(item => item.card.id === card.id)) continue;
-        const element = stage.current?.querySelector<HTMLElement>(`[data-hand-id="${card.id}"]`);
-        if (element) retiringCards.push({ card, pose: readPose(element),
+        const pose = oldPoses.get(card.id);
+        if (pose) retiringCards.push({ card, pose,
           side: groupSettings(card, current.current.settings, current.current.discoverySettings).side });
       }
       const previousIds = new Set(current.current.cards.map(card => card.id));
