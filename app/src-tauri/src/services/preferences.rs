@@ -60,6 +60,7 @@ pub fn prepare_music_preferences(
 ) -> Result<MusicSetting, String> {
     incoming.discovery_keybindings = validate_preferences(&incoming)?;
     incoming.sources = current.sources.clone();
+    incoming.source_stars = current.source_stars.clone();
     incoming.normalize_preferences();
     incoming.discovery_shortcut = incoming.discovery_shortcut.trim().to_string();
     incoming.hand.shortcut = incoming.hand.shortcut.trim().to_string();

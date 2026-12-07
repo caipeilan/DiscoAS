@@ -26,6 +26,8 @@ mod hand_input;
 pub mod library;
 pub mod monitors;
 pub mod playback;
+pub mod playback_like;
+pub mod platform_account;
 pub mod preferences;
 pub mod rendering;
 #[cfg(windows)]

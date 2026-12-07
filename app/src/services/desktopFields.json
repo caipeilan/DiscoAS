@@ -1,5 +1,6 @@
 {
   "fields": {
+    "source_stars": "sourceStars",
     "number_of_discovered_songs": "normalSongCount",
     "have_mystery_song": "mysterySongsEnabled",
     "num_of_mystery_song": "mysterySongCount",

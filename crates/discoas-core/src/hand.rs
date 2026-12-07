@@ -338,6 +338,11 @@ impl HandStore {
             Err(_) => Err("错误：手牌数据读取失败".into()),
         }
     }
+    pub fn load_platform(&self, platform: Option<&str>) -> Result<StoredHand, String> {
+        let mut hand = self.load()?;
+        hand.cards.retain(|card| Some(card.song.platform.as_str()) == platform);
+        Ok(hand)
+    }
     fn save(&self, hand: &StoredHand) -> Result<(), String> {
         std::fs::create_dir_all(self.path.parent().unwrap()).map_err(|_| "错误：手牌保存失败")?;
         let data = serde_json::to_vec_pretty(hand).map_err(|_| "错误：手牌保存失败")?;
@@ -349,7 +354,7 @@ impl HandStore {
         settings: &HandSettings,
     ) -> Result<StoredHandCard, String> {
         let mut hand = self.load()?;
-        if hand.cards.len() >= settings.capacity as usize {
+        if hand.cards.iter().filter(|card| card.song.platform == song.platform).count() >= settings.capacity as usize {
             return Err("错误：手牌已满".into());
         }
         if hand
@@ -419,16 +424,24 @@ impl HandStore {
         hand.cards.clear();
         self.save(&hand)
     }
+    pub fn clear_platform(&self, platform: &str) -> Result<(), String> {
+        let mut hand = self.load()?;
+        hand.cards.retain(|card| card.song.platform != platform);
+        self.save(&hand)
+    }
+
     pub fn reorder(&self, ids: &[String]) -> Result<(), String> {
         let mut hand = self.load()?;
-        if ids.len() != hand.cards.len()
-            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
-            || ids.iter().any(|id| !hand.cards.iter().any(|c| &c.id == id))
-        {
-            return Err("错误：手牌已改变".into());
+        reorder_cards(&mut hand.cards, ids)?;
+        self.save(&hand)
+    }
+    pub fn reorder_platform(&self, platform: &str, ids: &[String]) -> Result<(), String> {
+        let mut hand = self.load()?;
+        let mut deck: Vec<_> = hand.cards.iter().filter(|card| card.song.platform == platform).cloned().collect();
+        reorder_cards(&mut deck, ids)?;
+        for (slot, card) in hand.cards.iter_mut().filter(|card| card.song.platform == platform).zip(deck) {
+            *slot = card;
         }
-        hand.cards
-            .sort_by_key(|c| ids.iter().position(|id| id == &c.id).unwrap());
         self.save(&hand)
     }
     pub fn held_ids(&self, platform: &str) -> Result<HashSet<String>, String> {
@@ -440,6 +453,16 @@ impl HandStore {
             .map(|c| c.song.song_id)
             .collect())
     }
+}
+
+fn reorder_cards(cards: &mut [StoredHandCard], ids: &[String]) -> Result<(), String> {
+    if ids.len() != cards.len() || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+        || cards.iter().any(|card| !ids.contains(&card.id))
+    {
+        return Err("错误：手牌已改变".into());
+    }
+    cards.sort_by_key(|card| ids.iter().position(|id| id == &card.id).unwrap());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -517,6 +540,25 @@ mod tests {
         assert_eq!(revealed.song.title, "Canonical title");
         assert_eq!(revealed.song.album_pic_url, "real-cover.png");
     }
+    #[test]
+    fn each_platform_keeps_its_own_capacity_and_order() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let settings = HandSettings { capacity: 2, ..Default::default() };
+        let first = store.add(song("a"), &settings).unwrap();
+        let mut other_song = song("a");
+        other_song.platform = "Spotify".into();
+        let other = store.add(other_song, &settings).unwrap();
+        let second = store.add(song("b"), &settings).unwrap();
+        assert!(store.add(song("c"), &settings).is_err());
+        store.reorder_platform("KugouMusic", &[second.id.clone(), first.id]).unwrap();
+        assert_eq!(store.load_platform(Some("KugouMusic")).unwrap().cards[0].id, second.id);
+        assert!(store.reorder_platform("KugouMusic", &[second.id, other.id.clone()]).is_err());
+        store.clear_platform("KugouMusic").unwrap();
+        assert_eq!(store.load_platform(Some("Spotify")).unwrap().cards[0].id, other.id);
+        assert!(store.load_platform(None).unwrap().cards.is_empty());
+    }
+
     #[test]
     fn capacity_duplicates_reordering_and_failure_return_preserve_independent_cards() {
         let f = Fixture::new();

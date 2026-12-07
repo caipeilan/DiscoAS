@@ -48,10 +48,10 @@ pub async fn execute(
             let page = model::text(params, "page")?;
             if !matches!(
                 page.as_str(),
-                "library" | "history" | "settings" | "about" | "console"
+                "library" | "history" | "login" | "settings" | "about" | "console"
             ) {
                 return Err(ConsoleError::argument(
-                    "页面应为 library、history、settings、about 或 console。",
+                    "页面应为 library、history、login、settings、about 或 console。",
                 ));
             }
             if let Some(category) = params.get("category") {
@@ -132,6 +132,20 @@ pub async fn execute(
             Ok(json!({"requested":true}))
         }
         "client.show" => model::to_value(super::super::client_isolation::show_local_client()?),
+        "client.status" => {
+            let target = super::super::client_restart::target(app);
+            Ok(json!({"platform":target.as_ref().map(|target| &target.platform),
+                "running":target.as_ref().is_some_and(|target| target.restart),
+                "available":target.is_some_and(|target| target.path.is_some())}))
+        }
+        "client.open-or-restart" => {
+            let target = super::super::client_restart::target(app).ok_or_else(|| ConsoleError::argument("没有可打开的桌面播放器"))?;
+            let restart = target.restart;
+            let platform = target.platform.clone();
+            tauri::async_runtime::spawn_blocking(move || super::super::client_restart::activate(target))
+                .await.map_err(|error| error.to_string())??;
+            Ok(json!({"platform":platform,"action":if restart {"restart"} else {"open"}}))
+        }
         "client.hide-state" => Ok(
             json!({"enabled":super::super::client_isolation::get_client_hide_enabled(app.clone())}),
         ),

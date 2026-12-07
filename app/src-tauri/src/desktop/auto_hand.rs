@@ -126,7 +126,7 @@ impl AutoHandService {
         self.set_has_cards(
             settings.hand.enabled
                 && super::hand_actions::store(app)
-                    .and_then(|store| store.load())
+                    .and_then(|store| store.load_platform(settings.active_platform()))
                     .is_ok_and(|hand| !hand.cards.is_empty()),
         );
         let has_cards = self.has_cards.clone();

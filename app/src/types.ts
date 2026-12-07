@@ -1,7 +1,9 @@
-export interface SourceConfig {
+export interface SourceIdentity {
   platform: string;
   sourceId: string;
   sourceKind: string;
+}
+export interface SourceConfig extends SourceIdentity {
   title: string;
   remark: string;
   updatedAt: string;
@@ -26,6 +28,7 @@ export interface Preferences {
   hand: HandSettings;
   handDiscovery: HandDiscoverySettings;
   sources: SourceConfig[];
+  sourceStars?: SourceIdentity[];
 }
 export interface DiscoveryKeybindings {
   up: string;
@@ -134,13 +137,32 @@ export interface PreviewKey {
 }
 export type HandKey = Omit<PreviewKey, "action"> & { action: PreviewKey["action"] | "discard" };
 export interface PreviewCloseRect { left: number; top: number; width: number; height: number }
-export interface SourceSummary {
+export type Recommendation = "daily" | "fm";
+export interface AccountPlaylist extends SourceIdentity {
+  recommendation: Recommendation;
+  currentAccount: boolean;
+  ownerId: string;
+}
+export interface PlatformAccount {
   platform: string;
-  sourceId: string;
-  sourceKind: string;
+  status: "cli_missing" | "setup" | "unavailable" | "signed_out" | "connected";
+  name: string | null;
+  recommendations: Recommendation[];
+  sources: AccountPlaylist[];
+  setupUrl: string;
+}
+export interface PlaylistChoice extends SourceIdentity {
+  title: string;
+  enabled: boolean;
+  starred: boolean;
+  selectable: boolean;
+}
+export interface SourceSummary extends SourceIdentity {
   title: string;
   remark: string;
   enabled: boolean;
+  starred?: boolean;
+  managedRecommendation?: Recommendation | null;
   songCount: number;
   missingCount?: number;
   coverUrl: string;
@@ -156,6 +178,7 @@ export interface AppState {
   desktopSettings: DesktopPreferences;
   desktopSettingsError: string | null;
   sources: SourceSummary[];
+  activeSongCount?: number;
   dataPath: string;
   legacyDataPath: string | null;
   shortcutError: string | null;
@@ -164,6 +187,7 @@ export interface AppState {
 export interface LibraryPatch {
   settings: Preferences;
   updatedSources: SourceSummary[];
+  activeSongCount?: number;
   startupRefreshError: string | null;
 }
 export interface DesktopPreferences {

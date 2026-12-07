@@ -17,6 +17,30 @@ export function dockPlaybackRect(point: DockPoint, diameter: number, areas: Hand
   const top = side === "above" ? point.y - diameter / 2 - diameter * 2 / 11 - height : point.y + diameter / 2 + diameter * 2 / 11;
   return { left: clamp(left, area.left, area.left + area.width - width), top: clamp(top, area.top, area.top + area.height - height), width, height };
 }
+
+export function dockPlaylistRect(point: DockPoint, diameter: number, areas: HandRect[], dock: HandRect, player?: HandRect) {
+  const area = dockArea(point, areas);
+  const gap = 8, top = area.top + gap, bottom = area.top + area.height - gap;
+  const width = Math.min(diameter * 7, area.width - gap * 2);
+  const preferredHeight = diameter * 5.5;
+  let above = player?.top ?? dock.top;
+  let below = (player?.top ?? dock.top) + (player?.height ?? dock.height);
+  above = Math.min(above, dock.top) - gap;
+  below = Math.max(below, dock.top + dock.height) + gap;
+  if (Math.max(above - top, bottom - below) < diameter * 3.5) {
+    above = dock.top - gap;
+    below = dock.top + dock.height + gap;
+  }
+  const upwards = above - top > bottom - below;
+  const left = point.x < area.left + area.width / 2 ? dock.left + dock.width - width : dock.left;
+  return {
+    left: clamp(left, area.left + gap, area.left + area.width - width - gap),
+    top: upwards ? above : below,
+    width,
+    maxHeight: Math.min(preferredHeight, upwards ? above - top : bottom - below),
+    upwards,
+  };
+}
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
 export function dockArea(point: DockPoint, areas: HandRect[]): HandRect {

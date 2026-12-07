@@ -3,10 +3,11 @@ import { fileURLToPath } from "node:url";
 
 const commands = JSON.parse(fs.readFileSync(new URL("../src/features/console/commands.json", import.meta.url)));
 const settings = JSON.parse(fs.readFileSync(new URL("../src/features/console/settings.json", import.meta.url)));
+const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url)));
 const cell = value => String(value).replaceAll("|", "\\|").replaceAll("\n", " ");
 const code = value => `\`${cell(value)}\``;
 const lines = [
-  "此文档由GPT-6.1sol生成", "", "# DiscoAS 2.1.0 控制台与本机接口", "",
+  "此文档由GPT-6.1sol生成", "", `# DiscoAS ${version} 控制台与本机接口`, "",
   `控制台位于主窗口左侧的「控制台」。本版提供 ${commands.length} 个命令、${settings.length} 个设置键。命令目录、参数校验、补全和本表使用同一份登记数据。`, "",
   "## 开始使用", "",
   "在 DiscoAS 控制台中输入以下命令：", "", "```text", "help", "app version", "source list", "settings get music.normalSongCount", "schema source import", "```", "",

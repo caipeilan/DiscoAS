@@ -32,7 +32,7 @@ export function useAppState(floating: boolean, notice: Notice) {
     setDraft((current) =>
       samePreferences(current, previous)
         ? next.settings
-        : { ...current, sources: next.settings.sources },
+        : { ...current, sources: next.settings.sources, sourceStars: next.settings.sourceStars },
     );
     savedSettings.current = next.settings;
     setGuiDraft((current) =>
@@ -51,7 +51,7 @@ export function useAppState(floating: boolean, notice: Notice) {
   const applyPatch = useCallback((patch: PreferencePatch) => {
     if (patch.settings) {
       const previous = savedSettings.current, next = patch.settings;
-      setDraft((draft) => samePreferences(draft, previous) ? next : { ...draft, sources: next.sources });
+      setDraft((draft) => samePreferences(draft, previous) ? next : { ...draft, sources: next.sources, sourceStars: next.sourceStars });
       savedSettings.current = next;
     }
     if (patch.guiSettings) {
@@ -82,7 +82,7 @@ export function useAppState(floating: boolean, notice: Notice) {
       return;
     }
     savedLibrary.current = sources;
-    setState(current => ({ ...current, sources, startupRefreshError: patch.startupRefreshError }));
+    setState(current => ({ ...current, sources, activeSongCount: patch.activeSongCount, startupRefreshError: patch.startupRefreshError }));
   }, [applyPatch, applySnapshot]);
   const [busy, setBusy] = useState("");
   useEffect(() => {

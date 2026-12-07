@@ -190,7 +190,7 @@
 :root[data-skin="moonlight-debussy"] :is(
   .button, .icon-button, .search-field input, .input, .select-trigger, .select-option, .number-field,
   .settings-section, .settings-subitem, .skin-option, .segmented, .segmented button, .dialog,
-  .control-popover, .installation-guide, .import-platforms button, .import-platform-note, .onboarding-card,
+  .control-popover, .account-panel, .installation-guide, .import-platforms button, .import-platform-note, .onboarding-card,
   .console-terminal, .tray-menu-panel, .tray-menu-item, .cover, .history-cover, .history-records, .discovery-empty,
   .hand-card-face, .hand-art, .hand-playback, .hand-playback button, .hand-playback-cover, .hand-dock-actions
 ) {

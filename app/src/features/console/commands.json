@@ -602,7 +602,7 @@
   {
     "name": "source enable",
     "method": "source.enable",
-    "description": "启用一个来源，同时取消其他来源的启用",
+    "description": "启用一个来源，同平台其他启用项保留，切换平台时清除旧平台的启用项",
     "usage": "source enable <source>",
     "group": "歌单与来源",
     "positionals": [
@@ -2982,5 +2982,394 @@
     "options": [],
     "parameters": [],
     "result": "{enabled, address, configPath, apiVersion, authentication, error}"
+  },
+  {
+    "name": "skin list",
+    "method": "skin.list",
+    "description": "列出内置皮肤标识",
+    "usage": "skin list",
+    "group": "外观与缓存",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "string[]"
+  },
+  {
+    "name": "skin get",
+    "method": "skin.get",
+    "description": "读取当前已保存的皮肤",
+    "usage": "skin get",
+    "group": "外观与缓存",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{skin}"
+  },
+  {
+    "name": "skin set",
+    "method": "skin.set",
+    "description": "切换并保存皮肤",
+    "usage": "skin set <skin>",
+    "group": "外观与缓存",
+    "positionals": [
+      "skin"
+    ],
+    "async": false,
+    "options": [
+      "skin"
+    ],
+    "parameters": [
+      {
+        "name": "skin",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "result": "{skin}"
+  },
+  {
+    "name": "cache status",
+    "method": "cache.status",
+    "description": "读取缓存目录与占用",
+    "usage": "cache status",
+    "group": "外观与缓存",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{directory,diskBytes,memoryBytes}"
+  },
+  {
+    "name": "cache choose-directory",
+    "method": "cache.choose-directory",
+    "description": "打开缓存目录选择器",
+    "usage": "cache choose-directory",
+    "group": "外观与缓存",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "string 或 null"
+  },
+  {
+    "name": "cache clear",
+    "method": "cache.clear",
+    "description": "清除应用的可再生成缓存",
+    "usage": "cache clear",
+    "group": "外观与缓存",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{cleared}"
+  },
+  {
+    "name": "client status",
+    "method": "client.status",
+    "description": "读取当前桌面播放器的运行与安装状态",
+    "usage": "client status",
+    "group": "播放与客户端",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{platform,running,available}"
+  },
+  {
+    "name": "client open-or-restart",
+    "method": "client.open-or-restart",
+    "description": "打开或重启当前平台的桌面播放器",
+    "usage": "client open-or-restart",
+    "group": "播放与客户端",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{platform,action}"
+  },
+  {
+    "name": "media state",
+    "method": "media.state",
+    "description": "读取 Windows 媒体会话信息",
+    "usage": "media state",
+    "group": "播放与客户端",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{sessionId,platform,title,artist,trackRevision,playing,canPlay,canPause,canNext}"
+  },
+  {
+    "name": "playback resume",
+    "method": "playback.resume",
+    "description": "继续当前 Windows 媒体会话的播放",
+    "usage": "playback resume",
+    "group": "播放与客户端",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{accepted}"
+  },
+  {
+    "name": "playback next",
+    "method": "playback.next",
+    "description": "跳至当前 Windows 媒体会话的下一曲",
+    "usage": "playback next",
+    "group": "播放与客户端",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{accepted}"
+  },
+  {
+    "name": "playback like status",
+    "method": "playback.like.status",
+    "description": "读取当前曲目的喜欢状态与操作能力",
+    "usage": "playback like status",
+    "group": "播放与客户端",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{supported,canLike,liked,trackRevision}"
+  },
+  {
+    "name": "playback like set",
+    "method": "playback.like.set",
+    "description": "为已确认的当前曲目设置或取消喜欢",
+    "usage": "playback like set <trackRevision> <liked>",
+    "group": "播放与客户端",
+    "positionals": [
+      "trackRevision",
+      "liked"
+    ],
+    "async": false,
+    "options": [
+      "trackRevision",
+      "liked"
+    ],
+    "parameters": [
+      {
+        "name": "trackRevision",
+        "type": "integer",
+        "required": true
+      },
+      {
+        "name": "liked",
+        "type": "boolean",
+        "required": true
+      }
+    ],
+    "result": "{liked}"
+  },
+  {
+    "name": "account list",
+    "method": "account.list",
+    "description": "读取支持的平台、登录状态和已添加的推荐歌单",
+    "usage": "account list",
+    "group": "平台登录与推荐",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "AccountView[]"
+  },
+  {
+    "name": "account login",
+    "method": "account.login",
+    "description": "打开平台扫码授权",
+    "usage": "account login <platform>",
+    "group": "平台登录与推荐",
+    "positionals": [
+      "platform"
+    ],
+    "async": false,
+    "options": [
+      "platform"
+    ],
+    "parameters": [
+      {
+        "name": "platform",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "result": "{requested}"
+  },
+  {
+    "name": "account logout",
+    "method": "account.logout",
+    "description": "退出对应平台登录",
+    "usage": "account logout <platform>",
+    "group": "平台登录与推荐",
+    "positionals": [
+      "platform"
+    ],
+    "async": false,
+    "options": [
+      "platform"
+    ],
+    "parameters": [
+      {
+        "name": "platform",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "result": "{signedOut}"
+  },
+  {
+    "name": "account recommendation add",
+    "method": "account.recommendation.add",
+    "description": "添加或更新每日推荐（daily）或私人漫游（fm）",
+    "usage": "account recommendation add <platform> <recommendation>",
+    "group": "平台登录与推荐",
+    "positionals": [
+      "platform",
+      "recommendation"
+    ],
+    "async": false,
+    "options": [
+      "platform",
+      "recommendation"
+    ],
+    "parameters": [
+      {
+        "name": "platform",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "recommendation",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "result": "LibraryPatch"
+  },
+  {
+    "name": "account recommendation remove",
+    "method": "account.recommendation.remove",
+    "description": "从平台账号移除推荐歌单",
+    "usage": "account recommendation remove <source>",
+    "group": "平台登录与推荐",
+    "positionals": [
+      "source"
+    ],
+    "async": false,
+    "options": [
+      "source"
+    ],
+    "parameters": [
+      {
+        "name": "source",
+        "type": "identity",
+        "required": true
+      }
+    ],
+    "result": "LibraryPatch"
+  },
+  {
+    "name": "source select",
+    "method": "source.select",
+    "description": "一次设置同一平台启用的歌单，至少保留一项",
+    "usage": "source select <sources>",
+    "group": "卡池与本地音频",
+    "positionals": [
+      "sources"
+    ],
+    "async": false,
+    "options": [
+      "sources"
+    ],
+    "parameters": [
+      {
+        "name": "sources",
+        "type": "array",
+        "required": true
+      }
+    ],
+    "result": "LibraryPatch"
+  },
+  {
+    "name": "source star",
+    "method": "source.star",
+    "description": "收藏或取消收藏歌单",
+    "usage": "source star <source> <starred>",
+    "group": "卡池与本地音频",
+    "positionals": [
+      "source",
+      "starred"
+    ],
+    "async": false,
+    "options": [
+      "source",
+      "starred"
+    ],
+    "parameters": [
+      {
+        "name": "source",
+        "type": "identity",
+        "required": true
+      },
+      {
+        "name": "starred",
+        "type": "boolean",
+        "required": true
+      }
+    ],
+    "result": "LibraryPatch"
+  },
+  {
+    "name": "source move",
+    "method": "source.move",
+    "description": "在同一星标分组内调整歌单顺序",
+    "usage": "source move <source> <target> [after]",
+    "group": "卡池与本地音频",
+    "positionals": [
+      "source",
+      "target",
+      "after"
+    ],
+    "async": false,
+    "options": [
+      "source",
+      "target",
+      "after"
+    ],
+    "parameters": [
+      {
+        "name": "source",
+        "type": "identity",
+        "required": true
+      },
+      {
+        "name": "target",
+        "type": "identity",
+        "required": true
+      },
+      {
+        "name": "after",
+        "type": "boolean",
+        "required": false
+      }
+    ],
+    "result": "LibraryPatch"
+  },
+  {
+    "name": "hand decks",
+    "method": "hand.decks",
+    "description": "查看当前手牌平台及各平台存牌数量",
+    "usage": "hand decks",
+    "group": "手牌与迷你发现",
+    "positionals": [],
+    "async": false,
+    "options": [],
+    "parameters": [],
+    "result": "{activePlatform,counts}"
   }
 ]

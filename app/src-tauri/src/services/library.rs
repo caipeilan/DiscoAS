@@ -16,6 +16,7 @@ use crate::{
 use discoas_core::storage::LibraryStore;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+pub use discoas_core::settings::music_setting::SourceIdentity;
 
 type Summary = (usize, String, usize);
 #[derive(Default)]
@@ -52,34 +53,8 @@ fn present_json_value<'de, D: Deserializer<'de>>(
     Value::deserialize(deserializer).map(Some)
 }
 
-/// All three fields are needed: IDs may overlap between platforms and source kinds.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Hash)]
-pub struct SourceIdentity {
-    pub platform: String,
-    #[serde(rename = "id")]
-    pub source_id: String,
-    #[serde(rename = "kind")]
-    pub source_kind: String,
-}
-
-impl SourceIdentity {
-    pub fn new(platform: &str, source_id: &str, source_kind: &str) -> Self {
-        Self {
-            platform: platform.into(),
-            source_id: source_id.into(),
-            source_kind: source_kind.into(),
-        }
-    }
-}
-
-pub fn enabled_source(settings: &MusicSetting) -> Option<SourceIdentity> {
-    settings
-        .sources
-        .iter()
-        .find(|source| source.enabled)
-        .map(|source| {
-            SourceIdentity::new(&source.platform, &source.source_id, &source.source_kind)
-        })
+pub fn enabled_sources(settings: &MusicSetting) -> HashSet<SourceIdentity> {
+    settings.enabled_sources().map(SourceIdentity::from).collect()
 }
 
 /// An unrelated source edit must not discard the active discovery queue.
@@ -88,9 +63,8 @@ pub fn source_refresh_changes_discovery(
     after: &MusicSetting,
     refreshed: &SourceIdentity,
 ) -> bool {
-    let previous = enabled_source(before);
-    let current = enabled_source(after);
-    previous != current || current.as_ref() == Some(refreshed)
+    let current = enabled_sources(after);
+    enabled_sources(before) != current || current.contains(refreshed)
 }
 
 /// The caller serializes mutations; summaries are bounded and keyed by the explicit file path.
@@ -239,26 +213,91 @@ impl LibraryRepository {
 
     pub fn enable_source(&self, platform: &str, source_id: &str, source_kind: &str) -> Result<(), String> {
         let mut settings = self.load_settings()?;
-        let selected = settings
-            .sources
-            .iter()
-            .find(|entry| matches_source(entry, platform, source_id, source_kind))
-            .ok_or("歌单已被移除")?;
-        if self.cache_summary(selected)?.0 == 0 {
-            return Err("此歌单没有可用缓存，请先更新".into());
-        }
+        let target = SourceIdentity::new(platform, source_id, source_kind);
+        self.validate_selectable(&settings, &target)?;
         for entry in &mut settings.sources {
-            entry.enabled = matches_source(entry, platform, source_id, source_kind);
+            entry.enabled = entry.platform == platform && (entry.enabled || target.matches(entry));
         }
         self.save_settings(&settings)
     }
 
-    pub fn remove_source(&self, platform: &str, source_id: &str, source_kind: &str) -> Result<(), String> {
+    pub fn select_sources(&self, sources: &[SourceIdentity]) -> Result<(), String> {
+        let first = sources.first().ok_or("请至少选择一个歌单")?;
+        if sources.iter().any(|source| source.platform != first.platform) {
+            return Err("只能同时启用同一平台的歌单".into());
+        }
+        let mut settings = self.load_settings()?;
+        for source in sources {
+            self.validate_selectable(&settings, source)?;
+        }
+        for entry in &mut settings.sources {
+            entry.enabled = sources.iter().any(|source| source.matches(entry));
+        }
+        self.save_settings(&settings)
+    }
+
+    pub(crate) fn validate_selectable(&self, settings: &MusicSetting, identity: &SourceIdentity) -> Result<(), String> {
+        let source = settings.sources.iter().find(|entry| identity.matches(entry)).ok_or("歌单已被移除")?;
+        if self.cache_summary(source)?.0 == 0 {
+            return Err("此歌单没有可用缓存，请先更新".into());
+        }
+        if let Some((_, account)) = super::platform_account::managed_recommendation(identity) {
+            if super::platform_account::saved_account(&self.root, &identity.platform).as_deref() != Some(account) {
+                return Err("请在登录页连接此歌单所属的账号".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn star_source(&self, source: &SourceIdentity, starred: bool) -> Result<(), String> {
+        let mut settings = self.load_settings()?;
+        if !settings.sources.iter().any(|entry| source.matches(entry)) {
+            return Err("歌单已被移除".into());
+        }
+        settings.source_stars.retain(|existing| existing != source);
+        if starred {
+            settings.source_stars.push(source.clone());
+        }
+        self.save_settings(&settings)
+    }
+
+    pub fn move_source(&self, source: &SourceIdentity, target: &SourceIdentity, after: bool) -> Result<(), String> {
+        let mut settings = self.load_settings()?;
+        if settings.source_stars.contains(source) != settings.source_stars.contains(target) {
+            return Err("请在同一星标分组内排序".into());
+        }
+        let index = settings.sources.iter().position(|entry| source.matches(entry)).ok_or("歌单已被移除")?;
+        let destination = settings.sources.iter().position(|entry| target.matches(entry)).ok_or("歌单已被移除")?;
+        if index != destination {
+            let entry = settings.sources.remove(index);
+            let destination = destination - usize::from(index < destination) + usize::from(after);
+            settings.sources.insert(destination, entry);
+            self.save_settings(&settings)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn remove_source(&self, platform: &str, source_id: &str, source_kind: &str) -> Result<(), String> {
         self.remove_sources(&[SourceIdentity::new(platform, source_id, source_kind)])
     }
 
     /// Validate the complete selection before committing one atomic settings replacement.
     pub fn remove_sources(&self, sources: &[SourceIdentity]) -> Result<(), String> {
+        if sources.iter().any(|id| super::platform_account::managed_recommendation(id).is_some()) {
+            return Err("请在登录页移除推荐歌单".into());
+        }
+        self.remove_entries(sources)
+    }
+
+    pub(crate) fn remove_recommendation(&self, source: &SourceIdentity) -> Result<(), String> {
+        if super::platform_account::managed_recommendation(source).is_none() {
+            return Err("请选择推荐歌单".into());
+        }
+        self.remove_entries(std::slice::from_ref(source))
+    }
+
+    fn remove_entries(&self, sources: &[SourceIdentity]) -> Result<(), String> {
         if sources.is_empty() {
             return Err("错误：请先选择歌单".into());
         }
@@ -273,12 +312,9 @@ impl LibraryRepository {
             return Err("错误：歌单已被移除".into());
         }
         settings.sources.retain(|entry| {
-            !selected.contains(&SourceIdentity::new(
-                &entry.platform,
-                &entry.source_id,
-                &entry.source_kind,
-            ))
+            !selected.contains(&SourceIdentity::from(entry))
         });
+        settings.source_stars.retain(|source| !selected.contains(source));
         // Keep cache files available for reimport and recovery.
         self.save_settings(&settings)
     }
@@ -527,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn source_updates_preserve_remarks_keep_selection_exclusive_and_retain_removed_cache() {
+    fn source_updates_preserve_remarks_and_enable_other_lists_on_the_same_platform() {
         let fixture = TestData::new();
         let repository = fixture.repository();
         for source_id in ["123", "456"] {
@@ -564,13 +600,46 @@ mod tests {
             .enable_source("NeteaseCloudMusic", "456", "playlist")
             .unwrap();
         let settings = repository.load_settings().unwrap();
-        assert!(!settings.sources[0].enabled);
+        assert!(settings.sources[0].enabled);
         assert!(settings.sources[1].enabled);
         repository
             .remove_source("NeteaseCloudMusic", "456", "playlist")
             .unwrap();
         assert_eq!(repository.load_settings().unwrap().sources.len(), 1);
         assert!(repository.cache_summary(&entry("456", "")).is_ok());
+    }
+
+    #[test]
+    fn selection_is_atomic_and_managed_recommendations_use_account_removal() {
+        use super::super::platform_account::{self, Profile, Recommendation};
+        let fixture = TestData::new();
+        let repository = fixture.repository();
+        let platform = "NeteaseCloudMusic";
+        let managed = Recommendation::Daily.identity(platform, "999");
+        let private = SourceConfig { source_id: managed.source_id.clone(), ..entry("123", "") };
+        let public = entry("123", "");
+        let other = SourceConfig { platform: "QQMusic".into(), ..entry("456", "") };
+        for source in [&public, &private, &other] {
+            repository.save_source(&source.platform, &source.source_id, SourceKind::Playlist, &cache(&source.source_id)).unwrap();
+            repository.upsert_source(source.clone()).unwrap();
+        }
+        let before = repository.load_settings().unwrap();
+        assert!(repository.select_sources(&[]).is_err());
+        assert!(repository.select_sources(&[SourceIdentity::from(&public), SourceIdentity::from(&other)]).is_err());
+        assert!(repository.select_sources(std::slice::from_ref(&managed)).is_err());
+        assert_eq!(repository.load_settings().unwrap(), before);
+        platform_account::remember_profile(repository.root(), platform_account::adapter(platform).unwrap(), Some(&Profile { id: "999".into(), name: "Test".into() })).unwrap();
+        repository.select_sources(&[SourceIdentity::from(&public), managed.clone()]).unwrap();
+        repository.star_source(&managed, true).unwrap();
+        assert!(repository.move_source(&managed, &SourceIdentity::from(&other), false).is_err());
+        assert!(repository.remove_sources(&[SourceIdentity::from(&public), managed.clone()]).is_err());
+        assert_eq!(repository.load_settings().unwrap().enabled_sources().count(), 2);
+        repository.enable_source("QQMusic", "456", "playlist").unwrap();
+        assert_eq!(repository.load_settings().unwrap().active_platform(), Some("QQMusic"));
+        repository.remove_recommendation(&managed).unwrap();
+        let settings = repository.load_settings().unwrap();
+        assert_eq!(settings.sources.len(), 2);
+        assert!(settings.source_stars.is_empty());
     }
 
     #[test]
@@ -762,7 +831,7 @@ mod tests {
             )
             .unwrap();
         repository
-            .enable_source("NeteaseCloudMusic", "456", "playlist")
+            .select_sources(&[SourceIdentity::new("NeteaseCloudMusic", "456", "playlist")])
             .unwrap();
         let mut data = cache("123");
         data["playlist_album_name"] = serde_json::json!("Fresh metadata");

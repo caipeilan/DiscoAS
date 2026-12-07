@@ -499,6 +499,14 @@ a {
   width: 26px;
   height: 27px;
 }
+.playlist-row { position: relative; }
+.playlist-row > .source-grip { flex: 0 0 auto; width: 22px; cursor: grab; touch-action: none; }
+.playlist-row > .source-grip:active { cursor: grabbing; }
+.playlist-row[data-drop]::after { content: ""; position: absolute; inset-inline: 0; height: 2px; background: var(--accent-focus); pointer-events: none; z-index: 1; }
+.playlist-row[data-drop="before"]::after { top: 0; }
+.playlist-row[data-drop="after"]::after { bottom: 0; }
+.source-star[aria-pressed="true"] { color: var(--accent-text); }
+.source-star[aria-pressed="true"] svg { fill: currentColor; }
 .library-footnote {
   display: flex;
   gap: 6px;

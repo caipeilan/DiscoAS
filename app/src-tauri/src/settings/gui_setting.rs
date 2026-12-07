@@ -45,6 +45,9 @@ pub enum Skin {
     #[serde(other, rename = "classic")]
     Classic,
 }
+impl Skin {
+    pub const ALL: [Self; 5] = [Self::Classic, Self::CurryUdon, Self::Indigestion, Self::MoonlightDebussy, Self::Avogado6];
+}
 
 /// GUI 设置，保留旧版字段名。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

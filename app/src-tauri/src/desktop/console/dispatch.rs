@@ -77,6 +77,7 @@ pub async fn execute(
         return windows::execute(app, method, params).await;
     }
     let service = app.state::<ConsoleService>();
+    use super::super::{media_session, platform_account, playback_like};
     let result = match method {
         "help" | "schema" => help(params, method == "schema"),
         "platform.list" => Ok(sources::platforms()),
@@ -152,6 +153,43 @@ pub async fn execute(
         }
         "app.version" => {
             Ok(json!({"version":app.package_info().version.to_string(),"apiVersion":1}))
+        }
+        "skin.list" => model::to_value(crate::settings::gui_setting::Skin::ALL),
+        "skin.get" => Ok(json!({"skin":settings::current(app)?["gui"]["skin"]})),
+        "skin.set" => {
+            let skin = model::text(params, "skin")?;
+            if !model::to_value(crate::settings::gui_setting::Skin::ALL)?.as_array().unwrap().iter().any(|value| value == &skin) {
+                return Err(ConsoleError::argument("皮肤标识无效，请查看 skin list。"));
+            }
+            settings::execute(app, "settings.set", json!({"path":"gui.skin","value":skin}).as_object().unwrap()).await?;
+            Ok(json!({"skin":skin}))
+        }
+        "cache.status" => model::to_value(super::super::cache::get_cache_status(app.clone(), app.state()).await?),
+        "cache.choose-directory" => model::to_value(super::super::cache::choose_cache_directory(app.clone()).await?),
+        "cache.clear" => {
+            super::super::cache::clear_cache(app.clone(), app.state()).await?;
+            Ok(json!({"cleared":true}))
+        }
+        "account.list" => model::to_value(platform_account::account_list(app.clone()).await?),
+        "account.login" => {
+            platform_account::begin_account_login(app.clone(), model::text(params, "platform")?).await?;
+            Ok(json!({"requested":true}))
+        }
+        "account.logout" => {
+            platform_account::logout_account(app.clone(), model::text(params, "platform")?).await?;
+            Ok(json!({"signedOut":true}))
+        }
+        "account.recommendation.add" | "account.recommendation.remove" => {
+            let patch = if method.ends_with(".add") {
+                platform_account::add_account_playlist(app.clone(), model::text(params, "platform")?,
+                    model::from_value(params["recommendation"].clone())?).await?
+            } else {
+                platform_account::remove_account_playlist(app.clone(), sources::identity(&params["source"])?).await?
+            };
+            let mut value = model::to_value(patch)?;
+            model::wire::without_covers(&mut value);
+            let _ = app.emit("console-state-invalidated", ());
+            Ok(value)
         }
         "app.restart" | "app.quit" => {
             schedule_exit(app, method == "app.restart");
@@ -303,6 +341,22 @@ pub async fn execute(
         ),
         "playback.state" => playback_state(app).await,
         "playback.pause" => pause(app, params).await,
+        "media.state" => {
+            let mut value = model::to_value(media_session::read_media_session(app, false).await?)?;
+            model::wire::without_covers(&mut value);
+            Ok(value)
+        }
+        "playback.resume" | "playback.next" => {
+            let media = media_session::read_media_session(app, false).await?;
+            let action = if method == "playback.resume" { media_session::Action::Play } else { media_session::Action::Next };
+            media_session::control_media_session(app.clone(), media.session_id, action).await?;
+            Ok(json!({"accepted":true}))
+        }
+        "playback.like.status" => model::to_value(playback_like::playback_like_status(app.clone()).await?),
+        "playback.like.set" => {
+            playback_like::set_playback_like(app.clone(), model::integer(params, "trackRevision", 0)?, params["liked"] == true).await?;
+            Ok(json!({"liked":params["liked"]}))
+        }
         "diagnostic.snapshot" => diagnostic(app, &model::text(params, "target")?).await,
         "weighting.traditional-calculate" | "weighting.ranked-recommend" | "weighting.inspect" => {
             weighting(app, method, params).await

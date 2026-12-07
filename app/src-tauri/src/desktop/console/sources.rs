@@ -26,7 +26,12 @@ pub const PLATFORMS: &[&str] = &[
     names::LOCAL,
 ];
 pub fn platforms() -> Value {
-    json!(PLATFORMS.iter().map(|platform|json!({"platform":platform,"sourceKinds":platforms::supported_kinds(platform).unwrap_or(&[]).iter().map(|kind|kind.as_str()).collect::<Vec<_>>()})).collect::<Vec<_>>())
+    json!(PLATFORMS.iter().map(|platform| {
+        let account = crate::services::platform_account::adapter(platform);
+        json!({"platform":platform,"sourceKinds":platforms::supported_kinds(platform).unwrap_or(&[]).iter().map(|kind|kind.as_str()).collect::<Vec<_>>(),
+            "login":account.is_some(), "recommendations":account.map(|provider| provider.recommendations).unwrap_or_default(),
+            "playbackLike":account.is_some_and(|provider| provider.likes)})
+    }).collect::<Vec<_>>())
 }
 pub fn identity(value: &Value) -> Result<SourceIdentity> {
     let (platform, kind, id) = if let Some(text) = value.as_str() {
@@ -209,18 +214,10 @@ async fn import(
     source: SourceConfig,
     request: Option<String>,
 ) -> Result<Value> {
-    let mut value = model::to_value(
-        super::super::library::import_playlist(
-            app.clone(),
-            app.state::<Arc<crate::core::cache::Cache>>(),
-            source.platform,
-            source.source_kind,
-            source.source_id,
-            source.remark,
-            request,
-        )
-        .await?,
-    )?;
+    let id = SourceIdentity::from(&source);
+    let mut value = model::to_value(super::super::library::refresh_playlist(
+        app.clone(), app.state::<Arc<crate::core::cache::Cache>>(), id, request,
+    ).await?)?;
     let _ = app.emit("console-state-invalidated", ());
     model::wire::without_covers(&mut value);
     Ok(value)
@@ -300,6 +297,7 @@ pub async fn execute(
                 }
                 _ => return Err(ConsoleError::argument("sort 应为 added、name 或 updated。")),
             }
+            rows.sort_by_key(|row| row["starred"].as_bool() != Some(true));
             let mut result = json!(rows);
             model::wire::without_covers(&mut result);
             Ok(result)
@@ -485,7 +483,7 @@ pub async fn execute(
             };
             model::to_value(patch)
         }
-        "source.remove-many" => {
+        "source.select" | "source.remove-many" => {
             let ids = params
                 .get("sources")
                 .and_then(Value::as_array)
@@ -493,9 +491,21 @@ pub async fn execute(
                 .iter()
                 .map(identity)
                 .collect::<Result<Vec<_>>>()?;
-            model::to_value(
-                super::super::library::remove_playlists(app.clone(), cache(), ids).await?,
-            )
+            let patch = if method == "source.select" {
+                super::super::library::select_playlists(app.clone(), cache(), ids).await?
+            } else {
+                super::super::library::remove_playlists(app.clone(), cache(), ids).await?
+            };
+            model::to_value(patch)
+        }
+        "source.star" | "source.move" => {
+            let id = identity(&params["source"])?;
+            let patch = if method == "source.star" {
+                super::super::library::star_playlist(app.clone(), cache(), id, params["starred"] == true).await?
+            } else {
+                super::super::library::move_playlist(app.clone(), cache(), id, identity(&params["target"])?, params["after"] == true).await?
+            };
+            model::to_value(patch)
         }
         "source.cancel" => {
             let request = model::text(params, "requestId")?;
@@ -526,6 +536,9 @@ pub async fn execute(
                 | "source.import-default"
                 | "source.import-local"
                 | "source.enable"
+                | "source.select"
+                | "source.star"
+                | "source.move"
                 | "source.remark"
                 | "source.remove"
                 | "source.remove-many"

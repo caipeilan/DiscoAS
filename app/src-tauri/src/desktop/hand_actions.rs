@@ -4,7 +4,7 @@ use crate::{
     core::cache::Cache,
     settings::music_setting::{MusicSetting, MusicSettingDesktop},
 };
-use discoas_core::{discovery_service::DiscoveryService, hand::HandStore, model::PlaySongArgs};
+use discoas_core::{discovery_service::DiscoveryService, hand::{HandStore, StoredHandCard}, model::PlaySongArgs};
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 
@@ -18,6 +18,15 @@ pub(super) fn service(app: &tauri::AppHandle) -> Result<DiscoveryService, String
         crate::paths::user_data_dir(app).map_err(|e| e.to_string())?,
         app.state::<Arc<Cache>>().inner().clone(),
     ))
+}
+
+pub(super) fn active_card(app: &tauri::AppHandle, id: &str) -> Result<StoredHandCard, String> {
+    let settings = MusicSetting::load(app).map_err(|e| e.to_string())?;
+    let (_, card) = store(app)?.get(id)?;
+    if settings.active_platform() != Some(card.song.platform.as_str()) {
+        return Err("错误：当前手牌平台已改变".into());
+    }
+    Ok(card)
 }
 
 pub fn play_position(app: &tauri::AppHandle, index: usize) {
@@ -41,7 +50,7 @@ pub fn play_position(app: &tauri::AppHandle, index: usize) {
                 if settings.hand.enabled {
                     (
                         store(&app)?
-                            .load()?
+                            .load_platform(settings.active_platform())?
                             .cards
                             .get(index)
                             .map(|card| card.id.clone()),
@@ -124,7 +133,7 @@ pub async fn play_hand_card(
         return Err("错误：预览中不能播放歌曲".into());
     }
     let automation = app.state::<super::auto_hand::AutoHandService>();
-    let args = store(&app)?.get(&id)?.1.playback_args();
+    let args = active_card(&app, &id)?.playback_args();
     let token = automation.reserve_manual(&args, &id)?;
     let _ = app.emit("auto-hand-state-changed", automation.state());
     let result = play_card(&app, id.clone(), cache.inner(), token).await;
@@ -165,7 +174,7 @@ pub(super) async fn play_automatically(app: &tauri::AppHandle, token: u64) -> Re
             automation.empty(token);
             return Ok(());
         }
-        let ordinary = store(app)?.load()?;
+        let ordinary = store(app)?.load_platform(settings.active_platform())?;
         let Some(card) = settings.hand.auto_play_position.pick(&ordinary.cards) else {
             automation.empty(token);
             return Ok(());
@@ -190,7 +199,7 @@ async fn play_card(
     if preview(&app) || super::discovery_preview::isolated(&app) {
         return Err("错误：预览中不能播放歌曲".into());
     }
-    let (_, mut initial) = store(&app)?.get(&id)?;
+    let mut initial = active_card(app, &id)?;
     let args = initial.playback_args();
     // Old stored cards predate the separate player identity. Resolve their original
     // platform title before dispatch; translated display text is never guessed away.
@@ -222,7 +231,7 @@ async fn play_card(
     {
         return Err("错误：手牌模式未开启".into());
     }
-    let (_, mut card) = store(&app)?.get(&id)?;
+    let mut card = active_card(app, &id)?;
     card.song.playback_metadata = initial.song.playback_metadata;
     let result = if let Ok(url) = url {
         super::playback::dispatch_reserved(app, &args, &card.song, url, token).await
@@ -251,6 +260,7 @@ async fn play_card(
 fn preserves_card_on_error(error: &str) -> bool {
     error == super::auto_hand::BUSY_ERROR
         || error == super::client_isolation::PREPARATION_ERROR
+        || error == "错误：当前手牌平台已改变"
 }
 
 pub(super) async fn changed(app: &tauri::AppHandle, cache: &Arc<Cache>) -> Result<(), String> {
@@ -280,6 +290,7 @@ pub async fn discard_hand_card(
     if preview(&app) {
         return Err("错误：预览中不能修改手牌".into());
     }
+    active_card(&app, &id)?;
     store(&app)?.remove(&id)?;
     changed(&app, cache.inner()).await
 }
@@ -293,7 +304,8 @@ pub async fn clear_hand(
     if preview(&app) {
         return Err("错误：预览中不能修改手牌".into());
     }
-    store(&app)?.clear()?;
+    let settings = MusicSetting::load(&app).map_err(|error| error.to_string())?;
+    store(&app)?.clear_platform(settings.active_platform().ok_or("请先启用一个歌单")?)?;
     changed(&app, cache.inner()).await
 }
 #[tauri::command]
@@ -307,7 +319,8 @@ pub async fn reorder_hand(
     if preview(&app) {
         return Err("错误：预览中不能修改手牌".into());
     }
-    store(&app)?.reorder(&ids)?;
+    let settings = MusicSetting::load(&app).map_err(|error| error.to_string())?;
+    store(&app)?.reorder_platform(settings.active_platform().ok_or("请先启用一个歌单")?, &ids)?;
     // The hand already animates this order locally; keep its snapshot without reloading covers.
     hand::update_order(&app, &ids);
     Ok(())

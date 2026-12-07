@@ -3,6 +3,11 @@ const paths: Record<string, string> = {
   copy: "M8 8h12v13H8ZM16 8V3H3v13h5",
   hand: "M8 3h9a2 2 0 0 1 2 2v13M6 6h9a2 2 0 0 1 2 2v12H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z",
   library: "M4 5h16M4 10h16M4 15h10M4 20h10m5-6v6m-3-3h6",
+  login: "M11 5h8a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-8M3 12h11m-4-4 4 4-4 4",
+  checklist: "m3 6 1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2M9 6h12M9 12h12M9 18h12",
+  star: "m12 3 2.75 5.57 6.15.89-4.45 4.34 1.05 6.13L12 17.03l-5.5 2.9 1.05-6.13L3.1 9.46l6.15-.89L12 3Z",
+  heart: "M20.4 5.8a5 5 0 0 0-7.1 0L12 7.1l-1.3-1.3a5 5 0 0 0-7.1 7.1L12 21l8.4-8.1a5 5 0 0 0 0-7.1Z",
+  grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
   discover: "m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z",
   // Curved arrows enter the tip diagonally so the shaft cannot overlap an arrowhead arm.
   history: "M5.636 18.364a9 9 0 1 0 0-12.728L3 8.272M3 3.272v5h5M12 7v5l3 2",

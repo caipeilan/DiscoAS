@@ -1,8 +1,8 @@
 import type { GuiSettings, Preferences } from "../../types";
 
 export function samePreferences(a: Preferences, b: Preferences) {
-  const { sources: _a, ...left } = a;
-  const { sources: _b, ...right } = b;
+  const { sources: _a, sourceStars: _starsA, ...left } = a;
+  const { sources: _b, sourceStars: _starsB, ...right } = b;
   return JSON.stringify(left) === JSON.stringify(right);
 }
 export function sameGuiPreferences(a: GuiSettings, b: GuiSettings) {

@@ -8,11 +8,11 @@ import { sourceKey } from "./libraryModel";
 import type { LibrarySort } from "./libraryModel";
 import { OperationProgress } from "./OperationProgress";
 import { Select } from "../../components/Select";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useListMotion } from "../../hooks/useListMotion";
 import { Reveal } from "../../components/Motion";
 
-export function LibraryView({ state, busy, startup, query, setQuery, filter, setFilter, sort, setSort, filtered, selected, toggleSelected, selectVisible, updateSelected, removeSelected, editRemark, progress, cancelling, cancelOperation, operationSummary, importDialogOpen, openImport, confirmRemove, migrate, enablePlaylist, updatePlaylist, importSample, discover }: {
+export function LibraryView({ state, busy, startup, query, setQuery, filter, setFilter, sort, setSort, filtered, selected, toggleSelected, selectVisible, updateSelected, removeSelected, editRemark, progress, cancelling, cancelOperation, operationSummary, importDialogOpen, openImport, confirmRemove, migrate, enablePlaylist, starPlaylist, movePlaylist, updatePlaylist, importSample, discover }: {
   state: AppState;
   busy: string;
   startup: boolean;
@@ -38,6 +38,8 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
   confirmRemove: (entry: SourceSummary) => void;
   migrate: () => Promise<void>;
   enablePlaylist: (entry: SourceSummary) => Promise<unknown>;
+  starPlaylist: (entry: SourceSummary) => Promise<unknown>;
+  movePlaylist: (entry: SourceSummary, target: SourceSummary, after: boolean) => Promise<unknown>;
   updatePlaylist: (entry: SourceSummary) => Promise<unknown>;
   importSample: () => Promise<unknown>;
   discover?: () => void;
@@ -46,7 +48,12 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
   // Each row used to serialize its identity three times per render.
   const sourceKeys = useMemo(() => new Map(filtered.map((entry) => [entry, sourceKey(entry)] as const)), [filtered]);
   useListMotion(list, filtered, `${query}\n${filter}`);
-  const enabled = state.sources.find((p) => p.enabled);
+  const enabledSources = state.sources.filter((p) => p.enabled);
+  const enabled = enabledSources[0];
+  const dragging = useRef<SourceSummary | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ key: string; after: boolean } | null>(null);
+  const canReorder = sort === "added" && !busy;
+  const canRemoveSelection = selected.size > 0 && !state.sources.some(entry => entry.managedRecommendation && selected.has(sourceKey(entry)));
   const normalCount = state.settings.normalSongCount;
   const mysteryCount = state.settings.mysterySongsEnabled ? state.settings.mysterySongCount : 0;
   return (
@@ -99,11 +106,11 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
               <span className="status-dot" />
               {t("当前卡池")}
             </span>
-            <h2>{enabled.title}</h2>
+            <h2>{enabledSources.length > 1 ? t("{p0} 个歌单", { p0: enabledSources.length }) : enabled.title}</h2>
             <div className="row-meta">
               <PlatformTag id={enabled.platform} />
               <span>
-                {enabled.songCount.toLocaleString()}
+                {(state.activeSongCount ?? enabled.songCount).toLocaleString()}
                 {itemCountUnit(enabled.platform, true)}
               </span>
               <span>
@@ -136,7 +143,7 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
           options={[{ value: "", label: t("全部平台") }, ...platforms.map((p) => ({ value: p.id, label: t(p.label) }))]}
         />
         <Select label={t("歌单排序")} value={sort} onChange={(value) => setSort(value as LibrarySort)} options={[
-          { value: "added", label: t("导入顺序") },
+          { value: "added", label: t("手动顺序") },
           { value: "name", label: t("名称排序") },
           { value: "updated", label: t("最近更新") },
         ]} />
@@ -150,19 +157,57 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
         <span>{t("已选择 {p0} 个卡池", { p0: selected.size })}</span>
         <div className="library-batch-actions">
           <button className="button compact secondary" disabled={!!busy || !selected.size} onClick={updateSelected}><Icon name="refresh" size={15} />{t("更新")}</button>
-          <button className="button compact secondary delete-action" disabled={!!busy || !selected.size} onClick={removeSelected}><Icon name="remove" size={15} />{t("删除")}</button>
+          <button className="button compact secondary delete-action" disabled={!!busy || !canRemoveSelection} onClick={removeSelected}><Icon name="remove" size={15} />{t("删除")}</button>
         </div>
       </div>}
       {progress && !importDialogOpen && <OperationProgress progress={progress} cancelling={cancelling} cancel={cancelOperation} summary={operationSummary} />}
         <div className="library-list" ref={list} data-empty={startup || !filtered.length || undefined}>
-          {!startup && filtered.map((p) => (
+          {!startup && filtered.map((p, index) => (
             <article
               className={`playlist-row ${p.enabled ? "enabled-row" : ""}`}
               data-selected={selected.has(sourceKeys.get(p)!) || undefined}
               key={sourceKeys.get(p)}
               data-motion-key={sourceKeys.get(p)}
               data-onboarding-source={JSON.stringify([p.platform, p.sourceKind, p.sourceId])}
+              data-drop={dropTarget?.key === sourceKeys.get(p) ? dropTarget?.after ? "after" : "before" : undefined}
+              onDragOver={event => {
+                if (!canReorder || !dragging.current || dragging.current === p || !!dragging.current.starred !== !!p.starred) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                const rect = event.currentTarget.getBoundingClientRect();
+                const after = event.clientY > rect.top + rect.height / 2;
+                const key = sourceKey(p);
+                setDropTarget(current => current?.key === key && current.after === after ? current : { key, after });
+              }}
+              onDragLeave={event => {
+                if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropTarget(null);
+              }}
+              onDrop={event => {
+                event.preventDefault();
+                const item = dragging.current;
+                const rect = event.currentTarget.getBoundingClientRect();
+                dragging.current = null;
+                setDropTarget(null);
+                if (canReorder && item && sourceKey(item) !== sourceKey(p) && !!item.starred === !!p.starred) {
+                  void movePlaylist(item, p, event.clientY > rect.top + rect.height / 2);
+                }
+              }}
             >
+              {sort === "added" && <button type="button" className="icon-button source-grip" draggable={canReorder}
+                disabled={!canReorder} title={t("调整顺序")} aria-label={t("调整 {p0} 的顺序", { p0: p.title })}
+                onDragStart={event => {
+                  dragging.current = p;
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/plain", sourceKey(p));
+                }}
+                onDragEnd={() => { dragging.current = null; setDropTarget(null); }}
+                onKeyDown={event => {
+                  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                  event.preventDefault();
+                  const after = event.key === "ArrowDown";
+                  const target = filtered[index + (after ? 1 : -1)];
+                  if (target && !!p.starred === !!target.starred) void movePlaylist(p, target, after);
+                }}><Icon name="grip" size={17} /></button>}
               <input className="source-checkbox" type="checkbox" aria-label={t("选择 {p0}", { p0: p.title })} checked={selected.has(sourceKeys.get(p)!)} disabled={!!busy} onChange={() => toggleSelected(p)} />
               <Cover
                 url={p.coverUrl}
@@ -199,7 +244,9 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
               <div className="row-actions">
                 <button
                   className="button compact secondary"
-                  disabled={!!busy || p.enabled}
+                  disabled={!!busy || p.enabled && enabledSources.length === 1}
+                  aria-pressed={p.enabled}
+                  title={p.enabled && enabledSources.length > 1 ? t("取消启用") : undefined}
                   data-onboarding="enable"
                   onClick={() =>
                     enablePlaylist(p)
@@ -208,6 +255,10 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
                   {p.enabled && <Icon name="check" size={15} />}
                   {p.enabled ? t("使用中") : t("启用")}
                 </button>
+                <button type="button" className="icon-button source-star" aria-pressed={!!p.starred}
+                  title={t(p.starred ? "取消收藏歌单" : "收藏歌单")}
+                  aria-label={t(p.starred ? "取消收藏 {p0}" : "收藏 {p0}", { p0: p.title })} disabled={!!busy}
+                  onClick={() => { void starPlaylist(p); }}><Icon name="star" size={18} /></button>
                 <button
                   className="icon-button"
                   aria-label={t("更新 {p0}", { p0: p.title })}
@@ -223,7 +274,7 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
                   />
                 </button>
                 <button className="icon-button" title={t("编辑备注")} aria-label={t("编辑 {p0} 的备注", { p0: p.title })} disabled={!!busy} onClick={() => editRemark(p)}><Icon name="edit" size={17} /></button>
-                <button
+                {!p.managedRecommendation && <button
                   className="icon-button delete-action"
                   aria-label={t("删除 {p0}", { p0: p.title })}
                   title={t("删除歌单")}
@@ -231,7 +282,7 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
                   onClick={() => confirmRemove(p)}
                 >
                   <Icon name="remove" size={17} />
-                </button>
+                </button>}
               </div>
             </article>
           ))}
@@ -288,12 +339,6 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
           </button>
         </div>
       ) : null}</Reveal>
-      <div className="library-footnote">
-        <Icon name="info" size={15} />
-        <span>
-          {t("同一时间能且只能启用一个歌单")}
-        </span>
-      </div>
     </>
   );
 }

@@ -270,25 +270,33 @@ async fn load_batch(
     .await
 }
 
-pub(crate) async fn load_snapshot_batch(
-    snapshot: &super::source_snapshot::SourceSnapshot,
+pub(crate) async fn load_pool_batch(
+    pool: &super::source_snapshot::SourcePool,
     setting: &MusicSetting,
     cache: &Cache,
     excluded_song_ids: &HashSet<String>,
     weights: &HashMap<String, f64>,
 ) -> AppResult<Vec<SongCardDto>> {
-    let loader = platforms::detail_loader_for(&snapshot.playlist.platform)?;
-    load_prepared_batch(
-        &snapshot.raw,
-        &snapshot.playlist,
-        &snapshot.fingerprint,
-        setting,
-        loader.as_ref(),
-        Some(cache),
-        excluded_song_ids,
-        weights,
-    )
-    .await
+    let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+    let selected = select_batch_weighted(
+        pool.playlist(), setting.normal_song_count as usize, setting.mystery_songs_enabled,
+        setting.mystery_song_count as usize, excluded_song_ids, weights,
+    )?;
+    let loader = platforms::detail_loader_for(&pool.playlist().platform)?;
+    for (index, mut song) in selected.songs.into_iter().enumerate() {
+        groups.entry(pool.assign_source(&mut song)).or_default().push((index, song));
+    }
+    let mut batch = Vec::new();
+    for (source_index, group) in groups {
+        let source = &pool.sources[source_index];
+        let (indices, songs): (Vec<_>, Vec<_>) = group.into_iter().unzip();
+        let cards = load_selected_cards(
+            songs, &source.raw, &source.fingerprint, setting, loader.as_ref(), Some(cache),
+        ).await;
+        batch.extend(indices.into_iter().zip(cards));
+    }
+    batch.sort_unstable_by_key(|(index, _)| *index);
+    Ok(batch.into_iter().map(|(_, song)| song).collect())
 }
 
 async fn load_prepared_batch(
@@ -309,12 +317,22 @@ async fn load_prepared_batch(
         excluded_song_ids,
         weights,
     )?;
+    Ok(load_selected_cards(selected.songs, source_data, snapshot, setting, loader, cache).await)
+}
+
+async fn load_selected_cards(
+    selected: Vec<SongCardDto>,
+    source_data: &Value,
+    snapshot: &str,
+    setting: &MusicSetting,
+    loader: &dyn SongDetailLoader,
+    cache: Option<&Cache>,
+) -> Vec<SongCardDto> {
     if loader.supports_batch_details() {
         let mut details =
-            load_batch_canonical_details(source_data, &selected.songs, loader, cache, &snapshot)
+            load_batch_canonical_details(source_data, &selected, loader, cache, snapshot)
                 .await;
-        return Ok(selected
-            .songs
+        return selected
             .into_iter()
             .map(|song| {
                 let detail = details
@@ -322,10 +340,10 @@ async fn load_prepared_batch(
                     .unwrap_or_else(|| Err(AppError::NotFound("歌曲详情未返回".into())));
                 assemble_card(song, source_data, setting, detail)
             })
-            .collect());
+            .collect();
     }
-    let mut songs = Vec::with_capacity(selected.songs.len());
-    let mut selected = selected.songs.into_iter();
+    let mut songs = Vec::with_capacity(selected.len());
+    let mut selected = selected.into_iter();
     loop {
         let group = [
             selected.next(),
@@ -338,14 +356,14 @@ async fn load_prepared_batch(
         }
         let [a, b, c, d] = group;
         let (a, b, c, d) = tokio::join!(
-            load_card(a, source_data, setting, loader, cache, &snapshot),
-            load_card(b, source_data, setting, loader, cache, &snapshot),
-            load_card(c, source_data, setting, loader, cache, &snapshot),
-            load_card(d, source_data, setting, loader, cache, &snapshot),
+            load_card(a, source_data, setting, loader, cache, snapshot),
+            load_card(b, source_data, setting, loader, cache, snapshot),
+            load_card(c, source_data, setting, loader, cache, snapshot),
+            load_card(d, source_data, setting, loader, cache, snapshot),
         );
         songs.extend([a, b, c, d].into_iter().flatten());
     }
-    Ok(songs)
+    songs
 }
 
 pub async fn load_one_card_cached(

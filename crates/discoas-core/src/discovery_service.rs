@@ -3,9 +3,9 @@
 use crate::{
     core::{
         cache::Cache,
-        discover::{load_snapshot_batch, load_snapshot_card, select_batch_weighted},
+        discover::{load_pool_batch, load_snapshot_card, select_batch_weighted},
         playlist::SourceKind,
-        source_snapshot::SourceSnapshot,
+        source_snapshot::{SourcePool, SourceSnapshot},
     },
     hand::{HandStore, StoredHandCard},
     history::{HistoryEntry, HistorySnapshot, HistoryStore},
@@ -56,7 +56,7 @@ pub struct PreparedReplacement {
 
 struct SamplingInputs {
     source: SourceConfig,
-    snapshot: Arc<SourceSnapshot>,
+    snapshot: Arc<SourcePool>,
     excluded: HashSet<String>,
     weights: HashMap<String, f64>,
 }
@@ -71,7 +71,7 @@ struct PreparedHistoryCover {
 impl SamplingInputs {
     fn remaining(&self) -> u32 {
         self.snapshot
-            .playlist
+            .playlist()
             .song_ids
             .iter()
             .filter(|id| !id.is_empty() && !self.excluded.contains(*id))
@@ -228,18 +228,50 @@ impl DiscoveryService {
     fn source_snapshot(
         &self,
         setting: &MusicSetting,
-    ) -> Result<(SourceConfig, Arc<SourceSnapshot>), String> {
-        let source = setting
-            .sources
-            .iter()
-            .find(|source| source.enabled)
-            .ok_or("请先导入并启用一个歌单或专辑")?;
-        let kind = SourceKind::parse(&source.source_kind).map_err(|error| error.to_string())?;
+    ) -> Result<(SourceConfig, Arc<SourcePool>), String> {
+        let mut sources: Vec<_> = setting.enabled_sources().collect();
+        if sources.is_empty() {
+            return Err("请先导入并启用一个歌单或专辑".into());
+        }
+        // List order and stars affect presentation only. A repeated song keeps its source.
+        sources.sort_by(|left, right| (&left.source_kind, &left.source_id).cmp(&(&right.source_kind, &right.source_id)));
+        let identities = sources.iter().map(|source| {
+            Ok((source.platform.as_str(), source.source_id.as_str(), SourceKind::parse(&source.source_kind)?))
+        }).collect::<crate::AppResult<Vec<_>>>().map_err(|error| error.to_string())?;
         let snapshot = self
             .cache
-            .source_snapshot(&self.store, &source.platform, &source.source_id, kind)
+            .source_pool(&self.store, &identities)
             .map_err(|_| "本地歌单缓存不可用，请到歌单页更新此歌单".to_string())?;
+        let playlist = snapshot.playlist();
+        let source = sources.into_iter().find(|source| {
+            source.source_id == playlist.source_id && source.source_kind == playlist.source_kind.as_str()
+        }).ok_or("歌曲来源已改变，请重新发现歌曲")?;
         Ok((source.clone(), snapshot))
+    }
+
+    pub fn active_song_count(&self, setting: &MusicSetting) -> Result<usize, String> {
+        if setting.active_platform().is_none() {
+            return Ok(0);
+        }
+        let (_, snapshot) = self.source_snapshot(setting)?;
+        Ok(snapshot.song_count)
+    }
+
+    pub async fn resolve_hand_track(&self, setting: &MusicSetting, input: &str) -> Result<SongCardDto, String> {
+        use crate::platforms::track_input::{parse_track_id, resolve_track};
+        let (_, pool) = self.source_snapshot(setting)?;
+        let platform = &pool.playlist().platform;
+        let index = parse_track_id(platform, input).ok().map(|id| pool.owner_index(&id)).unwrap_or(0);
+        let source = &pool.sources[index];
+        if platform == crate::platforms::names::LOCAL {
+            for other in &pool.sources {
+                if let Ok(song) = resolve_track(platform, input, &other.raw, &other.playlist.source_id, other.playlist.source_kind.as_str()).await {
+                    return Ok(song);
+                }
+            }
+        }
+        resolve_track(platform, input, &source.raw, &source.playlist.source_id, source.playlist.source_kind.as_str())
+            .await.map_err(|error| error.to_string())
     }
 
     fn sampling_inputs(&self, setting: &MusicSetting) -> Result<SamplingInputs, String> {
@@ -262,7 +294,7 @@ impl DiscoveryService {
         let (mut excluded, weights) = match mode {
             DiscoveryWeightingMode::Rotation => (
                 history.excluded_song_ids(&source.platform, rank_mode, limit),
-                history.weighting.rotation_weights(&source.platform, &snapshot.playlist.song_ids,
+                history.weighting.rotation_weights(&source.platform, &snapshot.playlist().song_ids,
                     (setting.normal_song_count + if setting.mystery_songs_enabled { setting.mystery_song_count } else { 0 }) as usize),
             ),
             DiscoveryWeightingMode::Ranked => history.ranked_weights(
@@ -270,7 +302,7 @@ impl DiscoveryService {
                 rank_mode,
                 limit,
                 &setting.ranked_weighting,
-                &snapshot.playlist.song_ids,
+                &snapshot.playlist().song_ids,
             ),
             DiscoveryWeightingMode::Traditional => (
                 history.excluded_song_ids(&source.platform, rank_mode, limit),
@@ -278,7 +310,7 @@ impl DiscoveryService {
                     .weighting
                     .weights(
                         &source.platform,
-                        &snapshot.playlist.song_ids,
+                        &snapshot.playlist().song_ids,
                         &setting.discovery_weighting,
                     )
                     .map_err(|error| error.to_string())?,
@@ -304,7 +336,7 @@ impl DiscoveryService {
         let setting=MusicSetting::load_from_path(&self.store.root().join("settings/music_setting.json")).map_err(|e|e.to_string())?;
         let inputs=self.sampling_inputs(&setting)?;
         let round=self.history.load().map_err(|e|e.to_string())?.weighting.round(&inputs.source.platform);
-        let rows=inputs.snapshot.playlist.song_ids.iter().filter(|id|ids.is_none_or(|wanted|wanted.contains(id)))
+        let rows=inputs.snapshot.playlist().song_ids.iter().filter(|id|ids.is_none_or(|wanted|wanted.contains(id)))
             .map(|id|serde_json::json!({"songId":id,"weight":inputs.weights.get(id).copied().unwrap_or(1.0),"excluded":inputs.excluded.contains(id)})).collect::<Vec<_>>();
         Ok(serde_json::json!({"source":inputs.source,"mode":setting.weighting_mode(),"round":round,"remainingSongs":inputs.remaining(),"songs":rows}))
     }
@@ -325,18 +357,18 @@ impl DiscoveryService {
         .await
     }
 
-    /// One captured source, exclusion set and weight map can serve the queue
+    /// One captured source pool, exclusion set and weight map can serve the queue
     /// check, several preloaded batches and their status in one operation.
     async fn prepare_parts(
         &self,
         setting: &MusicSetting,
         deadline: Duration,
-        snapshot: &SourceSnapshot,
+        snapshot: &SourcePool,
         excluded: &HashSet<String>,
         weights: &HashMap<String, f64>,
     ) -> Result<Vec<SongCardDto>, String> {
         tokio::time::timeout(deadline, async {
-            let mut songs = load_snapshot_batch(snapshot, setting, &self.cache, excluded, weights)
+            let mut songs = load_pool_batch(snapshot, setting, &self.cache, excluded, weights)
                 .await
                 .map_err(|error| match error {
                     crate::error::AppError::Json(_) => {
@@ -385,7 +417,7 @@ impl DiscoveryService {
                 if group.iter().all(Option::is_none) {
                     break;
                 }
-                let raw = &source;
+                let pool = &source;
                 let cache = &self.cache;
                 let repair = |entry: Option<(usize, SongCardDto)>| async move {
                     let Some((index, mut song)) = entry else {
@@ -396,7 +428,11 @@ impl DiscoveryService {
                     song.detail_error = None;
                     song.cover_error = None;
                     song.cover_data_uri = None;
-                    let song = load_snapshot_card(raw, setting, cache, song)
+                    let snapshot = pool.sources.iter().find(|source| {
+                        source.playlist.platform == song.platform && source.playlist.source_id == song.source_id
+                            && source.playlist.source_kind.as_str() == song.source_kind
+                    }).ok_or("歌曲来源已改变，请重新发现歌曲")?;
+                    let song = load_snapshot_card(snapshot, setting, cache, song)
                         .await
                         .map_err(|error| error.to_string())?;
                     if let Some(error) = &song.detail_error {
@@ -562,7 +598,7 @@ impl DiscoveryService {
                 if dedup_plan.is_none() {
                     let eligible: HashSet<_> = inputs
                         .snapshot
-                        .playlist
+                        .playlist()
                         .song_ids
                         .iter()
                         .filter(|id| !id.is_empty() && !inputs.excluded.contains(*id))
@@ -632,7 +668,7 @@ impl DiscoveryService {
         let (source, snapshot) = self.source_snapshot(setting)?;
         let excluded = self.excluded_song_ids(setting, &source.platform)?;
         Ok(snapshot
-            .playlist
+            .playlist()
             .song_ids
             .iter()
             .filter(|id| !id.is_empty() && !excluded.contains(id.as_str()))
@@ -725,32 +761,31 @@ impl DiscoveryService {
             .position(|song| matches_identity(song, args))
             .ok_or("歌曲来源已改变，请重新发现歌曲")?;
         let SamplingInputs {
-            source,
             snapshot,
             mut excluded,
             weights,
+            ..
         } = self.sampling_inputs(&setting)?;
-        if source.platform != args.platform
-            || source.source_id != args.source_id
-            || source.source_kind != args.source_kind
-        {
+        if !setting.enabled_sources().any(|source| source.platform == args.platform
+            && source.source_id == args.source_id && source.source_kind == args.source_kind) {
             return Err("歌曲来源已改变，请重新发现歌曲".into());
         }
         excluded.extend(current.iter().map(|song| song.song_id.clone()));
         excluded.extend(session.replaced_song_ids);
         let mut candidate =
-            select_batch_weighted(&snapshot.playlist, 1, false, 0, &excluded, &weights)
+            select_batch_weighted(snapshot.playlist(), 1, false, 0, &excluded, &weights)
                 .map_err(|_| "没有可替换的歌曲".to_string())?
                 .songs
                 .remove(0);
         candidate.mystery_mode = current[index].mystery_mode;
+        let source_index = snapshot.assign_source(&mut candidate);
         Ok(ReplacementTicket {
             epoch,
             generation: self.cache.generation(),
             index,
             original: args.clone(),
             setting,
-            source_data: snapshot,
+            source_data: snapshot.sources[source_index].clone(),
             candidate,
         })
     }

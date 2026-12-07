@@ -29,6 +29,7 @@ export function HandDockWindow() {
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
   const [expandedWidth, setExpandedWidth] = useState(198);
+  const [playlistPickerOpen, setPlaylistPickerOpen] = useState(false);
   const movingRef = useRef(false), accepted = useRef(0);
   const current = useRef(snapshot), currentSurface = useRef(surface);
   if (!movingRef.current) { current.current = snapshot; currentSurface.current = surface; }
@@ -88,7 +89,9 @@ export function HandDockWindow() {
   useLayoutEffect(() => {
     if (!snapshot || hidden || movingRef.current) return;
     let cancelled = false;
-    void call<HandSurface>("position_hand_dock", { generation: snapshot.generation, point: snapshot.dockPoint, width: expandedWidth }).then((value) => {
+    void call<HandSurface>("position_hand_dock", {
+      generation: snapshot.generation, point: snapshot.dockPoint, width: expandedWidth, playlistPickerOpen,
+    }).then((value) => {
       if (!cancelled) {
         positionedSkin.current = skin;
         currentSurface.current = value;
@@ -96,7 +99,7 @@ export function HandDockWindow() {
       }
     }).catch((e) => { if (!cancelled) setError(errorText(e)); });
     return () => { cancelled = true; };
-  }, [snapshot?.generation, snapshot?.gui.fontSize, snapshot?.gui.playbackCoverScale, snapshot?.dockPoint?.x, snapshot?.dockPoint?.y, skin, hidden, moving, expandedWidth]);
+  }, [snapshot?.generation, snapshot?.gui.fontSize, snapshot?.gui.playbackCoverScale, snapshot?.dockPoint?.x, snapshot?.dockPoint?.y, skin, hidden, moving, expandedWidth, playlistPickerOpen]);
 
   useLayoutEffect(() => {
     if (moving) previousRegions.current = "";
@@ -130,8 +133,10 @@ export function HandDockWindow() {
         const left = Math.floor(rect.left * dpi), top = Math.floor(rect.top * dpi);
         const bounds = { left: left / dpi, top: top / dpi, width: (Math.ceil(rect.right * dpi) - left) / dpi, height: (Math.ceil(rect.bottom * dpi) - top) / dpi };
         if (node.matches("[data-hand-hit]:not([data-folding])")) regions.push(bounds);
-        if (node.matches(".hand-dock, .hand-playback")) {
-          const padding = node === player ? playbackPadding : 0;
+        if (node.matches(".hand-dock, .hand-playback, .hand-playlist-picker")) {
+          const pickerFrame = node.matches(".hand-playlist-picker") && (skin === "curry-udon" || skin === "indigestion");
+          const padding = node === player ? playbackPadding
+            : pickerFrame ? (1 + (Number.parseFloat(getComputedStyle(node).getPropertyValue("--skin-frame-outset")) || 0)) * surface.scale : 0;
           drawingRects.push({ left: bounds.left - padding, top: bounds.top - padding,
             width: bounds.width + 2 * padding, height: bounds.height + 2 * padding });
           animating ||= node.getAnimations().some(changesDockBounds);
@@ -150,7 +155,7 @@ export function HandDockWindow() {
     const observer = new ResizeObserver(schedule);
     for (const node of stage.current!.querySelectorAll<HTMLElement>(".hand-dock, .hand-playback")) observer.observe(node);
     const mutations = new MutationObserver(schedule);
-    mutations.observe(stage.current!, { subtree: true, attributes: true, attributeFilter: ["data-open", "data-folding", "data-side", "data-dock-expanded"] });
+    mutations.observe(stage.current!, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-open", "data-folding", "data-side", "data-dock-expanded"] });
     schedule();
     return () => { cancelled = true; cancelAnimationFrame(frame); observer.disconnect(); mutations.disconnect(); };
   }, [snapshot?.generation, surface, skin, hidden, moving]);
@@ -175,6 +180,7 @@ export function HandDockWindow() {
       count={snapshot.count} capacity={snapshot.settings.capacity} busy={busy} confirm={confirm} message={error}
       handEnabled={snapshot.settings.enabled} createCards={snapshot.settings.createCards} discovery={snapshot.discovery} refresh={() => { setError(""); void requestHandDiscoveryRefresh().catch(e => setError(errorText(e))); }}
       onWidthChange={setExpandedWidth}
+      playlistPicker={{}} onPlaylistPickerChange={setPlaylistPickerOpen}
       toCanvas={(x, y) => ({ x: (currentSurface.current?.left ?? 0) + x / (currentSurface.current?.scale ?? 1),
         y: (currentSurface.current?.top ?? 0) + y / (currentSurface.current?.scale ?? 1) })}
       beginDrag={() => Promise.resolve()}

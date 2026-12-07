@@ -189,11 +189,21 @@ pub async fn hand(
             )?)
         }
         "hand.list" => {
-            let mut value = model::to_value(super::super::hand_actions::store(app)?.load()?)?;
+            let settings = MusicSetting::load(app).map_err(|e| e.to_string())?;
+            let mut value = model::to_value(super::super::hand_actions::store(app)?.load_platform(settings.active_platform())?)?;
             model::wire::without_covers(&mut value);
             Ok(
                 json!({"hand":value,"auto":model::to_value(app.state::<super::super::auto_hand::AutoHandService>().state())?}),
             )
+        }
+        "hand.decks" => {
+            let settings = MusicSetting::load(app).map_err(|e| e.to_string())?;
+            let hand = super::super::hand_actions::store(app)?.load()?;
+            let mut counts = std::collections::BTreeMap::new();
+            for card in hand.cards {
+                *counts.entry(card.song.platform).or_insert(0) += 1;
+            }
+            Ok(json!({"activePlatform":settings.active_platform(),"counts":counts}))
         }
         "hand.show" => {
             super::super::hand::console_show(app).await?;
@@ -227,7 +237,7 @@ pub async fn hand(
             }
             let settings = MusicSetting::load(app).map_err(|e| e.to_string())?;
             if settings.hand.enabled {
-                let hand = super::super::hand_actions::store(app)?.load()?;
+                let hand = super::super::hand_actions::store(app)?.load_platform(settings.active_platform())?;
                 let card = hand
                     .cards
                     .get(position as usize - 1)

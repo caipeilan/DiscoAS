@@ -587,6 +587,7 @@ impl Cache {
         self.resources.images.lock().await.get(url)
     }
 
+    #[cfg(test)]
     pub(crate) fn source_snapshot(
         &self,
         store: &crate::storage::LibraryStore,
@@ -595,6 +596,14 @@ impl Cache {
         kind: super::playlist::SourceKind,
     ) -> crate::AppResult<Arc<super::source_snapshot::SourceSnapshot>> {
         self.resources.sources.load(store, platform, id, kind)
+    }
+
+    pub(crate) fn source_pool(
+        &self,
+        store: &crate::storage::LibraryStore,
+        sources: &[(&str, &str, super::playlist::SourceKind)],
+    ) -> crate::AppResult<Arc<super::source_snapshot::SourcePool>> {
+        self.resources.sources.load_pool(store, sources)
     }
 
     /// Call after committing an active source refresh; settings keep the parsed source.

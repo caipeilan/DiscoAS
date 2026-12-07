@@ -280,7 +280,7 @@ pub(super) async fn console_position(app: &tauri::AppHandle, point: Point) -> Re
         return Err("浮窗坐标应为有限数值。".into());
     }
     let generation = app.state::<DockState>().generation.load(Ordering::Acquire);
-    position_hand_dock(app.clone(), generation, point, None).await?;
+    position_hand_dock(app.clone(), generation, point, None, None).await?;
     save_hand_dock(app.clone(), generation, point).await
 }
 #[tauri::command]
@@ -289,6 +289,7 @@ pub async fn position_hand_dock(
     generation: u64,
     point: Point,
     width: Option<f64>,
+    playlist_picker_open: Option<bool>,
 ) -> Result<Surface, String> {
     let state = app.state::<DockState>();
     if state.generation.load(Ordering::Acquire) != generation
@@ -329,7 +330,7 @@ pub async fn position_hand_dock(
         return Err("错误：浮窗宽度无效".into());
     }
     let center = canvas.physical(point);
-    let (origin, size) = dock_surface_geometry(center, canvas.scale, width, diameter, &gui);
+    let (origin, size) = dock_surface_geometry(center, canvas.scale, width, diameter, &gui, playlist_picker_open.unwrap_or(false));
     let native_scale = window
         .scale_factor()
         .map_err(|_| "错误：无法读取显示器信息")?;
@@ -374,10 +375,13 @@ fn dock_surface_geometry(
     width: f64,
     diameter: f64,
     gui: &GuiSetting,
+    playlist_picker_open: bool,
 ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let width = if playlist_picker_open { width.max(diameter * 7.5) } else { width };
     let classic_half_width = width - diameter / 2.0 + 14.0;
     let vertical_padding =
-        diameter.max(diameter * (gui.playback_cover_scale + 0.5)) + diameter * 2.0 / 11.0 + 14.0;
+        diameter.max(diameter * (gui.playback_cover_scale + 0.5)) + diameter * 2.0 / 11.0 + 14.0
+        + if playlist_picker_open { diameter * 5.5 + 8.0 } else { 0.0 };
     let half_height = (diameter / 2.0 + vertical_padding) * scale;
     if gui.skin == Skin::Classic {
         let half_width = classic_half_width * scale;
@@ -621,7 +625,7 @@ mod display_tests {
                 };
                 for scale in [1.0, 1.25, 1.75, 2.0] {
                     let (origin, size) =
-                        dock_surface_geometry(center, scale, width, diameter, &classic);
+                        dock_surface_geometry(center, scale, width, diameter, &classic, false);
                     let classic_half_width = width - diameter / 2.0 + 14.0;
                     assert_eq!(
                         origin.x,
@@ -639,7 +643,7 @@ mod display_tests {
                             ..classic.clone()
                         };
                         let (origin, size) =
-                            dock_surface_geometry(center, scale, width, diameter, &gui);
+                            dock_surface_geometry(center, scale, width, diameter, &gui, false);
                         let paper_x = (width + frame_outset) * scale;
                         let paper_y =
                             (diameter / 2.0 + diameter * 2.0 / 11.0 + playback_height + frame_outset)

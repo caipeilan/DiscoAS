@@ -4,9 +4,9 @@ use crate::{
     paths,
     services::{
         library::{
-            enabled_source, source_refresh_changes_discovery, LibraryRepository, SourceIdentity,
+            enabled_sources, source_refresh_changes_discovery, LibraryRepository, SourceIdentity,
         },
-        migration,
+        migration, platform_account,
         source::normalize_source,
     },
     settings::{
@@ -40,6 +40,8 @@ pub struct SourceSummary {
     title: String,
     remark: String,
     enabled: bool,
+    starred: bool,
+    managed_recommendation: Option<crate::services::platform_account::Recommendation>,
     song_count: usize,
     missing_count: usize,
     cover_url: String,
@@ -56,9 +58,10 @@ pub struct LibraryPatch {
     #[serde(rename = "updatedPlaylists")]
     updated_sources: Vec<SourceSummary>,
     startup_refresh_error: Option<String>,
+    active_song_count: usize,
 }
 
-fn source_summary(app: &tauri::AppHandle, repository: &LibraryRepository, p: &SourceConfig, known_covers: Option<&HashMap<String, String>>) -> SourceSummary {
+fn source_summary(app: &tauri::AppHandle, repository: &LibraryRepository, settings: &MusicSetting, p: &SourceConfig, known_covers: Option<&HashMap<String, String>>) -> SourceSummary {
     let (count, cover, missing, error) = match repository.cache_summary_with_missing(p) {
         Ok((c, u, m)) => (c, u, m, None),
         Err(e) => (0, String::new(), 0, Some(e)),
@@ -70,6 +73,8 @@ fn source_summary(app: &tauri::AppHandle, repository: &LibraryRepository, p: &So
         platform: p.platform.clone(), source_id: p.source_id.clone(), source_kind: p.source_kind.clone(),
         title: if p.title.is_empty() { p.source_id.clone() } else { p.title.clone() },
         remark: p.remark.clone(), enabled: p.enabled,
+        starred: settings.source_stars.iter().any(|source| source.matches(p)),
+        managed_recommendation: crate::services::platform_account::managed_recommendation(&SourceIdentity::from(p)).map(|(kind, _)| kind),
         song_count: count, missing_count: missing,
         cover_data_uri: if unchanged { None } else { crate::image_cache::read_library_cover(app, &key) },
         cover_revision,
@@ -77,13 +82,19 @@ fn source_summary(app: &tauri::AppHandle, repository: &LibraryRepository, p: &So
     }
 }
 
-fn library_patch(app: &tauri::AppHandle, repository: &LibraryRepository, updated: Option<&SourceIdentity>) -> Result<LibraryPatch, String> {
+pub(super) fn library_patch(app: &tauri::AppHandle, repository: &LibraryRepository, updated: Option<&SourceIdentity>) -> Result<LibraryPatch, String> {
     let settings = repository.load_settings()?;
     let updated_sources = settings.sources.iter()
         .filter(|p| updated.is_some_and(|source| source.platform == p.platform && source.source_kind == p.source_kind && source.source_id == p.source_id))
-        .map(|p| source_summary(app, repository, p, None)).collect();
-    Ok(LibraryPatch { settings, updated_sources,
+        .map(|p| source_summary(app, repository, &settings, p, None)).collect();
+    let active_song_count = active_song_count(app, repository, &settings);
+    Ok(LibraryPatch { settings, updated_sources, active_song_count,
         startup_refresh_error: app.state::<DesktopStatus>().startup_refresh_error.lock().unwrap().clone() })
+}
+
+pub(super) fn active_song_count(app: &tauri::AppHandle, repository: &LibraryRepository, settings: &MusicSetting) -> usize {
+    discoas_core::discovery_service::DiscoveryService::new(repository.root(), app.state::<Arc<Cache>>().inner().clone())
+        .active_song_count(settings).unwrap_or_default()
 }
 
 #[derive(Serialize)]
@@ -95,6 +106,7 @@ pub struct Snapshot {
     desktop_settings_error: Option<String>,
     #[serde(rename = "playlists")]
     sources: Vec<SourceSummary>,
+    active_song_count: usize,
     data_path: String,
     legacy_data_path: Option<String>,
     shortcut_error: Option<String>,
@@ -108,11 +120,12 @@ pub fn get_app_state(app: tauri::AppHandle, known_covers: Option<HashMap<String,
     let sources = settings
         .sources
         .iter()
-        .map(|p| source_summary(&app, &repository, p, known_covers.as_ref()))
+        .map(|p| source_summary(&app, &repository, &settings, p, known_covers.as_ref()))
         .collect();
     let (desktop_settings, desktop_settings_error) =
         crate::desktop_preferences::DesktopPreferences::snapshot(&app)?;
     Ok(Snapshot {
+        active_song_count: active_song_count(&app, &repository, &settings),
         settings,
         gui_settings: repository.load_gui()?,
         desktop_settings,
@@ -205,12 +218,12 @@ fn progress(
         },
     );
 }
-fn source_key(platform: &str, source_kind: &str, source_id: &str) -> String {
+pub(super) fn source_key(platform: &str, source_kind: &str, source_id: &str) -> String {
     format!("{platform}/{source_kind}/{source_id}")
 }
 
 /// Download first; only a current, uncancelled job may commit under the event operation lock.
-async fn refresh_source_job(
+pub(super) async fn refresh_source_job(
     app: &tauri::AppHandle,
     cache: &Arc<Cache>,
     source: SourceConfig,
@@ -221,6 +234,8 @@ async fn refresh_source_job(
     use crate::services::{library_jobs::LibraryJobs, request_errors};
     use std::time::Duration;
     let repository = repository(app)?;
+    let identity = SourceIdentity::from(&source);
+    let managed = platform_account::managed_recommendation(&identity);
     let source_kind = SourceKind::parse(&source.source_kind).map_err(|e| e.to_string())?;
     let ((base, local_source), mut job) = app
         .state::<LibraryJobs>()
@@ -274,7 +289,11 @@ async fn refresh_source_job(
             },
         );
     });
-    let data = if let Some(local) = local_source {
+    let data = if let Some((kind, account)) = managed {
+        let cli = platform_account::adapter(&source.platform).and_then(|provider| provider.cli())
+            .ok_or("请安装网易云 CLI")?;
+        job.run(cli.recommendation(account, kind)).await?
+    } else if let Some(local) = local_source {
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let scan_cancelled = cancelled.clone();
         let scan = tauri::async_runtime::spawn_blocking(move || {
@@ -334,7 +353,11 @@ async fn refresh_source_job(
     let _guard = job.run(async { Ok(cache.operation.lock().await) }).await?;
     job.begin_commit()?;
     progress(app, &job, "saving", count, Some(count));
-    let identity = SourceIdentity::new(&source.platform, &source.source_id, &source.source_kind);
+    if let Some((_, account)) = managed {
+        if platform_account::saved_account(repository.root(), &source.platform).as_deref() != Some(account) {
+            return Err("歌单所属账号已变化".into());
+        }
+    }
     let cover_root = paths::cover_pic_dir(app)
         .map_err(|e| e.to_string())?
         .join("library");
@@ -407,16 +430,15 @@ pub fn refresh_enabled_on_startup(app: tauri::AppHandle) {
         }
         let result = async {
             let repository = repository(&app)?;
-            let Some(source) = repository
-                .load_settings()?
-                .sources
-                .into_iter()
-                .find(|p| p.enabled)
-            else {
-                return Ok::<_, String>(());
-            };
+            let sources: Vec<_> = repository.load_settings()?.enabled_sources().cloned().collect();
             let cache = app.state::<Arc<Cache>>().inner().clone();
-            refresh_source_job(&app, &cache, source, None, true, None).await.map(|_| ())
+            let mut failure = None;
+            for source in sources {
+                if let Err(error) = refresh_source_job(&app, &cache, source, None, true, None).await {
+                    if error != "操作已取消" { failure = Some(error); }
+                }
+            }
+            failure.map_or(Ok(()), Err)
         }
         .await;
         if let Err(error) = result {
@@ -523,6 +545,16 @@ pub async fn edit_playlist_remark(
     library_patch(&app, &repository, None)
 }
 
+#[tauri::command]
+pub async fn refresh_playlist(
+    app: tauri::AppHandle, cache: tauri::State<'_, Arc<Cache>>, source: SourceIdentity, request_id: Option<String>,
+) -> Result<LibraryPatch, String> {
+    let repository = repository(&app)?;
+    let source = repository.source(&source.platform, &source.source_id, &source.source_kind)?
+        .ok_or("歌单已被移除")?;
+    refresh_source_job(&app, cache.inner(), source, request_id, true, None).await
+}
+
 pub async fn enable_playlist(
     app: tauri::AppHandle,
     cache: tauri::State<'_, Arc<Cache>>,
@@ -532,9 +564,75 @@ pub async fn enable_playlist(
 ) -> Result<LibraryPatch, String> {
     let _guard = cache.operation.lock().await;
     let repository = repository(&app)?;
+    let before = repository.load_settings()?;
     repository.enable_source(&platform, &source_id, &source_kind)?;
-    changed(&app, cache.inner()).await;
+    let invalidated = !before.has_same_discovery_configuration(&repository.load_settings()?);
+    changed_with_invalidation(&app, cache.inner(), invalidated).await;
     library_patch(&app, &repository, None)
+}
+
+#[tauri::command]
+pub async fn select_playlists(
+    app: tauri::AppHandle, cache: tauri::State<'_, Arc<Cache>>, sources: Vec<SourceIdentity>,
+) -> Result<LibraryPatch, String> {
+    let _guard = cache.operation.lock().await;
+    let repository = repository(&app)?;
+    let before = repository.load_settings()?;
+    repository.select_sources(&sources)?;
+    let invalidated = !before.has_same_discovery_configuration(&repository.load_settings()?);
+    changed_with_invalidation(&app, cache.inner(), invalidated).await;
+    library_patch(&app, &repository, None)
+}
+
+#[tauri::command]
+pub async fn star_playlist(
+    app: tauri::AppHandle, cache: tauri::State<'_, Arc<Cache>>, source: SourceIdentity, starred: bool,
+) -> Result<LibraryPatch, String> {
+    let _guard = cache.operation.lock().await;
+    let repository = repository(&app)?;
+    repository.star_source(&source, starred)?;
+    publish_library_changed(&app, false);
+    library_patch(&app, &repository, None)
+}
+
+#[tauri::command]
+pub async fn move_playlist(
+    app: tauri::AppHandle, cache: tauri::State<'_, Arc<Cache>>, source: SourceIdentity, target: SourceIdentity, after: bool,
+) -> Result<LibraryPatch, String> {
+    let _guard = cache.operation.lock().await;
+    let repository = repository(&app)?;
+    repository.move_source(&source, &target, after)?;
+    publish_library_changed(&app, false);
+    library_patch(&app, &repository, None)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistChoice {
+    #[serde(flatten)]
+    source: SourceIdentity,
+    title: String,
+    enabled: bool,
+    starred: bool,
+    selectable: bool,
+}
+
+#[tauri::command]
+pub fn playlist_choices(app: tauri::AppHandle) -> Result<Vec<PlaylistChoice>, String> {
+    let repository = repository(&app)?;
+    let settings = repository.load_settings()?;
+    let mut choices: Vec<_> = settings.sources.iter().map(|source| {
+        let identity = SourceIdentity::from(source);
+        PlaylistChoice {
+            selectable: repository.validate_selectable(&settings, &identity).is_ok(),
+            title: if source.title.is_empty() { source.source_id.clone() } else { source.title.clone() },
+            enabled: source.enabled,
+            starred: settings.source_stars.contains(&identity),
+            source: identity,
+        }
+    }).collect();
+    choices.sort_by_key(|source| !source.starred);
+    Ok(choices)
 }
 
 pub async fn remove_playlist(
@@ -554,7 +652,7 @@ pub async fn remove_playlists(
 ) -> Result<LibraryPatch, String> {
     let _guard = cache.operation.lock().await;
     let repository = repository(&app)?;
-    let enabled_before = enabled_source(&repository.load_settings()?);
+    let enabled_before = enabled_sources(&repository.load_settings()?);
     repository.remove_sources(&sources)?;
     let jobs = app.state::<crate::services::library_jobs::LibraryJobs>();
     for source in &sources {
@@ -563,9 +661,7 @@ pub async fn remove_playlists(
     changed_with_invalidation(
         &app,
         cache.inner(),
-        enabled_before
-            .as_ref()
-            .is_some_and(|enabled| sources.contains(enabled)),
+        sources.iter().any(|source| enabled_before.contains(source)),
     )
     .await;
     library_patch(&app, &repository, None)

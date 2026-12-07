@@ -260,14 +260,14 @@ pub async fn collect_hand_discovery_card(
     let card = service(&app)?.collect_hand_card(&args, batch_epoch).await?;
     let store = super::hand_actions::store(&app)?;
     let mut ids: Vec<_> = store
-        .load()?
+        .load_platform(Some(&card.song.platform))?
         .cards
         .into_iter()
         .map(|c| c.id)
         .filter(|id| id != &card.id)
         .collect();
     ids.insert(insert.min(ids.len()), card.id.clone());
-    store.reorder(&ids)?;
+    store.reorder_platform(&card.song.platform, &ids)?;
     super::hand_actions::service(&app)?
         .sync_hand_exclusions()
         .await?;

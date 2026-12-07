@@ -211,7 +211,7 @@
 }
 
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :where(
-  .main-window, .button, .select-trigger, .control-popover, .number-field, .shortcut-input,
+  .main-window, .button, .select-trigger, .control-popover, .account-panel, .number-field, .shortcut-input,
   .song-card, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
   .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-error,
   .tray-menu-panel, .modal, .dialog, .toast, .inline-feedback, .settings-validation,
@@ -226,7 +226,7 @@
   --skin-frame-outset: var(--skin-control-outset);
 }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
-  .main-window, .button, .select-trigger, .control-popover, .number-field, .shortcut-input,
+  .main-window, .button, .select-trigger, .control-popover, .account-panel, .number-field, .shortcut-input,
   .song-card, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
   .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-error,
   .tray-menu-panel, .modal, .dialog, .toast, .inline-feedback, .settings-validation,
@@ -376,7 +376,7 @@
 :root[data-skin="indigestion"][data-theme] .floating-content .discovery-body .song-replace-button {
   background: var(--surface);
 }
-:root[data-skin="indigestion"][data-theme] :is(.hand-dock, .hand-playback, .modal, .dialog, .control-popover) {
+:root[data-skin="indigestion"][data-theme] :is(.hand-dock, .hand-playback, .modal, .dialog, .control-popover, .account-panel) {
   --skin-frame-width: 9px;
   --skin-frame-outset: 6px;
 }
@@ -449,7 +449,7 @@
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
 ) {
   --skin-frame-width: var(--skin-control-width);
   --skin-frame-outset: var(--skin-control-outset);
@@ -466,7 +466,7 @@
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
 )) { position: relative; }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
@@ -478,7 +478,7 @@
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
 ) {
   isolation: isolate;
   border-image-width: 0;
@@ -493,7 +493,7 @@
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
 )::before {
   content: "";
   position: absolute;
@@ -513,7 +513,7 @@
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
 )::after {
   content: "";
   position: absolute;

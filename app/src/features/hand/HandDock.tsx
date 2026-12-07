@@ -4,11 +4,13 @@ import { appLogo } from "../../assets";
 import { Icon } from "../../Icon";
 import { t, errorText } from "../../i18n";
 import { getClientHideEnabled, onDesktopEvent, showLocalClient } from "../../services/desktop";
-import { dockPlaybackRect, dockPlaybackSide, dockPlaybackWidth, floatingDockRect, settleDockPoint, type DockPoint, type DockDirection } from "./floatingDock";
+import { dockPlaybackRect, dockPlaybackSide, dockPlaybackWidth, dockPlaylistRect, floatingDockRect, settleDockPoint, type DockPoint, type DockDirection } from "./floatingDock";
 import { useAutoHandControl } from "./useAutoHandControl";
 import { HandPlayback } from "./HandPlayback";
 import type { MediaController } from "./useMediaSession";
 import { call } from "../../services/desktop";
+import { DockPlaylistPicker, playlistPickerId } from "./DockPlaylistPicker";
+import type { ComponentProps } from "react";
 import "./handControls.css";
 
 interface Props {
@@ -30,10 +32,12 @@ interface Props {
   coverScale?: number;
   mysteryCover?: string;
   autoControl?: ReturnType<typeof useAutoHandControl>;
+  playlistPicker?: Pick<ComponentProps<typeof DockPlaylistPicker>, "load" | "apply">;
+  onPlaylistPickerChange?: (open: boolean) => void;
 }
 
 export function HandDock({ element, point, areas, expanded, preview, diameter, count, capacity, busy, confirm,
-  toCanvas, beginDrag, nativeDrag, motion, dragging, move, toggle, clear, message, handEnabled = true, discovery, refresh, onWidthChange, createCards = false, media, autoControl, coverScale = 1, mysteryCover = "" }: Props) {
+  toCanvas, beginDrag, nativeDrag, motion, dragging, move, toggle, clear, message, handEnabled = true, discovery, refresh, onWidthChange, createCards = false, media, autoControl, coverScale = 1, mysteryCover = "", playlistPicker, onPlaylistPickerChange }: Props) {
   const liveAuto = useAutoHandControl(!autoControl), auto = autoControl ?? liveAuto;
   const player = useRef<HTMLDivElement>(null);
   const playerWidth = media && !preview ? dockPlaybackWidth(diameter, areas, point) : 0;
@@ -47,6 +51,22 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
   const [hideClientEnabled, setHideClientEnabled] = useState(false);
   const [clientBusy, setClientBusy] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const setPicker = (open: boolean) => {
+    setPickerOpen(open);
+    onPlaylistPickerChange?.(open);
+  };
+  const closePicker = () => { setPicker(false); trigger.current?.focus(); };
+  useEffect(() => { if (!expanded || moving) setPicker(false); }, [expanded, moving]);
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest(`#${playlistPickerId}, [aria-controls="${playlistPickerId}"]`)) setPicker(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [pickerOpen, onPlaylistPickerChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,6 +143,8 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
   }, [placement.folding]);
   const playerRect = dockPlaybackRect(displayPoint, diameter, areas, appearance.direction, placement.side, coverScale);
   const geometry = floatingDockRect(displayPoint, pillExpanded, diameter, areas, appearance.direction, expandedWidth);
+  const picker = pickerOpen && pillExpanded && !moving
+    ? dockPlaylistRect(displayPoint, diameter, areas, geometry, media ? playerRect : undefined) : null;
   const latest = useRef({ point, areas, expanded: expanded || preview, diameter, toCanvas, expandedWidth, coverScale });
   latest.current = { point, areas, expanded: expanded || preview, diameter, toCanvas, expandedWidth, coverScale };
   const show = (next: typeof appearance) => { appearanceRef.current = next; setAppearance(next); };
@@ -252,6 +274,11 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
         disabled={auto.pending} onClick={() => { setActionError(""); void auto.toggle().catch(error => setActionError(errorText(error))); }}>AUTO</button>}
       {!preview && handEnabled && createCards && <button type="button" className="hand-show-client" disabled={busy || auto.state.busy}
         onClick={() => { setActionError(""); void call("open_create_hand").catch(error => setActionError(errorText(error))); }}>{t("创建手牌")}</button>}
+      {!preview && playlistPicker && <button type="button" className="hand-show-client hand-playlist-toggle" ref={trigger}
+        aria-label={t("切换歌单")} title={t("切换歌单")} aria-haspopup="dialog" aria-expanded={pickerOpen}
+        aria-controls={playlistPickerId} disabled={busy || auto.state.busy} onClick={() => setPicker(!pickerOpen)}>
+        <Icon name="checklist" size={16} />
+      </button>}
       {preview ? null
         : handEnabled && <button className={`hand-clear${confirm ? " hand-clear-confirm" : ""}`} disabled={!count || busy}
           aria-label={confirm ? t("确认清空") : t("清空手牌")} onClick={clear}><Icon name={confirm ? "check" : "remove"} size={16} /></button>}
@@ -260,5 +287,9 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
     {!preview && media && <HandPlayback element={player} media={media} mysteryCover={mysteryCover} showNext={!!auto.state.active}
       open={pillExpanded} side={placement.side} folding={placement.folding} finishFold={finishPlacement}
       style={{ "--player-x": `${playerRect.left}px`, "--player-y": `${playerRect.top}px`, "--playback-cover-scale": coverScale, width: playerRect.width, height: playerRect.height } as CSSProperties} />}
+    {picker && <DockPlaylistPicker {...playlistPicker} close={closePicker} style={{
+      left: picker.left, top: picker.top, width: picker.width, maxHeight: picker.maxHeight,
+      translate: picker.upwards ? "0 -100%" : undefined,
+    }} />}
   </>;
 }

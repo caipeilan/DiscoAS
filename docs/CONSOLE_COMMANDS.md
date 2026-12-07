@@ -1,8 +1,8 @@
 此文档由GPT-6.1sol生成
 
-# DiscoAS 2.1.0 控制台与本机接口
+# DiscoAS 2.2.0 控制台与本机接口
 
-控制台位于主窗口左侧的「控制台」。本版提供 147 个命令、116 个设置键。命令目录、参数校验、补全和本表使用同一份登记数据。
+控制台位于主窗口左侧的「控制台」。本版提供 169 个命令、116 个设置键。命令目录、参数校验、补全和本表使用同一份登记数据。
 
 ## 开始使用
 
@@ -159,7 +159,7 @@ event unwatch watch-1
 | `source refresh <source> [--request-id requestId]` | `source.refresh` | `source`*: identity；`requestId`: string | 按完整身份更新一个来源，保留备注和启用状态；操作结果对象；失败返回 error | 支持 |
 | `source refresh-many <sources> [--request-id requestId]` | `source.refresh-many` | `sources`*: array；`requestId`: string | 依次更新多个来源，保留每项结果；操作结果对象；失败返回 error | 支持 |
 | `source retry-failed <operationId> [--request-id requestId]` | `source.retry-failed` | `operationId`*: string；`requestId`: string | 重试批量更新中失败的来源；操作结果对象；失败返回 error | 支持 |
-| `source enable <source>` | `source.enable` | `source`*: identity | 启用一个来源，同时取消其他来源的启用；操作结果对象；失败返回 error | — |
+| `source enable <source>` | `source.enable` | `source`*: identity | 启用一个来源，同平台其他启用项保留，切换平台时清除旧平台的启用项；操作结果对象；失败返回 error | — |
 | `source remark <source> <remark>` | `source.remark` | `source`*: identity；`remark`*: string | 编辑备注，不使无关发现批次失效；操作结果对象；失败返回 error | — |
 | `source remove <source>` | `source.remove` | `source`*: identity | 移除配置项，保留原有缓存和记录；操作结果对象；失败返回 error | — |
 | `source remove-many <sources>` | `source.remove-many` | `sources`*: array | 批量移除，同时取消对应在途更新；操作结果对象；失败返回 error | — |
@@ -315,6 +315,53 @@ event unwatch watch-1
 | `api info` | `api.info` | — | 查看本机接口地址、状态和连接配置路径；{enabled, address, configPath, apiVersion, authentication, error} | — |
 | `api start` | `api.start` | — | 开启本机 HTTP/JSON 接口并保存连接配置；{enabled, address, configPath, apiVersion, authentication, error} | — |
 | `api stop` | `api.stop` | — | 关闭本机接口并取消自动开启；{enabled, address, configPath, apiVersion, authentication, error} | — |
+
+### 外观与缓存
+
+| 命令 | JSON 方法 | 参数（* 为必填） | 用途／结果 | 异步 |
+| --- | --- | --- | --- | --- |
+| `skin list` | `skin.list` | — | 列出内置皮肤标识；string[] | — |
+| `skin get` | `skin.get` | — | 读取当前已保存的皮肤；{skin} | — |
+| `skin set <skin>` | `skin.set` | `skin`*: string | 切换并保存皮肤；{skin} | — |
+| `cache status` | `cache.status` | — | 读取缓存目录与占用；{directory,diskBytes,memoryBytes} | — |
+| `cache choose-directory` | `cache.choose-directory` | — | 打开缓存目录选择器；string 或 null | — |
+| `cache clear` | `cache.clear` | — | 清除应用的可再生成缓存；{cleared} | — |
+
+### 播放与客户端
+
+| 命令 | JSON 方法 | 参数（* 为必填） | 用途／结果 | 异步 |
+| --- | --- | --- | --- | --- |
+| `client status` | `client.status` | — | 读取当前桌面播放器的运行与安装状态；{platform,running,available} | — |
+| `client open-or-restart` | `client.open-or-restart` | — | 打开或重启当前平台的桌面播放器；{platform,action} | — |
+| `media state` | `media.state` | — | 读取 Windows 媒体会话信息；{sessionId,platform,title,artist,trackRevision,playing,canPlay,canPause,canNext} | — |
+| `playback resume` | `playback.resume` | — | 继续当前 Windows 媒体会话的播放；{accepted} | — |
+| `playback next` | `playback.next` | — | 跳至当前 Windows 媒体会话的下一曲；{accepted} | — |
+| `playback like status` | `playback.like.status` | — | 读取当前曲目的喜欢状态与操作能力；{supported,canLike,liked,trackRevision} | — |
+| `playback like set <trackRevision> <liked>` | `playback.like.set` | `trackRevision`*: integer；`liked`*: boolean | 为已确认的当前曲目设置或取消喜欢；{liked} | — |
+
+### 平台登录与推荐
+
+| 命令 | JSON 方法 | 参数（* 为必填） | 用途／结果 | 异步 |
+| --- | --- | --- | --- | --- |
+| `account list` | `account.list` | — | 读取支持的平台、登录状态和已添加的推荐歌单；AccountView[] | — |
+| `account login <platform>` | `account.login` | `platform`*: string | 打开平台扫码授权；{requested} | — |
+| `account logout <platform>` | `account.logout` | `platform`*: string | 退出对应平台登录；{signedOut} | — |
+| `account recommendation add <platform> <recommendation>` | `account.recommendation.add` | `platform`*: string；`recommendation`*: string | 添加或更新每日推荐（daily）或私人漫游（fm）；LibraryPatch | — |
+| `account recommendation remove <source>` | `account.recommendation.remove` | `source`*: identity | 从平台账号移除推荐歌单；LibraryPatch | — |
+
+### 卡池与本地音频
+
+| 命令 | JSON 方法 | 参数（* 为必填） | 用途／结果 | 异步 |
+| --- | --- | --- | --- | --- |
+| `source select <sources>` | `source.select` | `sources`*: array | 一次设置同一平台启用的歌单，至少保留一项；LibraryPatch | — |
+| `source star <source> <starred>` | `source.star` | `source`*: identity；`starred`*: boolean | 收藏或取消收藏歌单；LibraryPatch | — |
+| `source move <source> <target> [after]` | `source.move` | `source`*: identity；`target`*: identity；`after`: boolean | 在同一星标分组内调整歌单顺序；LibraryPatch | — |
+
+### 手牌与迷你发现
+
+| 命令 | JSON 方法 | 参数（* 为必填） | 用途／结果 | 异步 |
+| --- | --- | --- | --- | --- |
+| `hand decks` | `hand.decks` | — | 查看当前手牌平台及各平台存牌数量；{activePlatform,counts} | — |
 
 ## 完整设置键
 

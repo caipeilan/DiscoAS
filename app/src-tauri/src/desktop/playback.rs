@@ -53,7 +53,12 @@ async fn dispatch_with_origin(
             super::diagnostics::log_event(app, "playback", "pause_before_playback_failed");
         }
     }
+    let likes = app.state::<super::playback_like::PlaybackLikes>();
+    let media = app.state::<super::media_session::MediaSessionService>();
+    likes.begin(args, card.as_ref(), &media.snapshot(), token);
     let result = dispatch_to_platform(app, args, card.as_ref(), url, &options).await;
+    likes.finish(token, result.is_ok(), &media.snapshot());
+    let _ = tauri::Emitter::emit(app, "playback-like-changed", ());
     if result.is_err() && automatic.is_none() {
         app.state::<super::auto_hand::AutoHandService>().fail(token);
     }

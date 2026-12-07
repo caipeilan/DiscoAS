@@ -8,6 +8,17 @@
 - Node.js 与 npm、Rust MSVC 工具链、Visual Studio C++ 生成工具、WebView2。
 - Tauri Windows 前置条件：<https://v2.tauri.app/start/prerequisites/#windows>。
 
+### 网易云音乐登录
+
+安装 Node.js 18 或更新版本，在网易云音乐开放平台申请 App ID 和 Private Key，通过官方 CLI 完成配置。[网易云音乐 CLI 安装与配置](https://github.com/NetEase/skills/tree/master/ncm-cli-setup)
+
+```powershell
+npm install -g @music163/ncm-cli
+ncm-cli configure
+```
+
+在 DiscoAS 的「登录」页点击「扫码登录」，用网易云音乐 App 扫描 CLI 窗口显示的二维码。登录页随后显示账号和推荐歌单操作。手动更新推荐歌单会重新取得当前推荐，开启启动更新时会刷新已启用的来源。播放器仍使用 DiscoAS 已有的客户端播放流程。
+
 ## 目录
 
 | 目录 | 内容 |
@@ -92,6 +103,8 @@ cargo fmt   --manifest-path src-tauri/Cargo.toml -- --check
 - 样式/动画先做可交互预览或截图确认，再进入打包；浏览器预览不等于原生验收。
 
 ## 原生 QA
+
+原生验收使用隔离数据目录，验证空选禁止应用、同平台多选去重、跨平台恢复手牌、推荐歌单的删除入口与浮窗外部穿透。实账号扫码、推荐响应及红心写入需要已配置开放平台的 CLI。
 
 niconico 验收使用独立 `DISCOAS_TEST_ROOT`，真实网页操作、响应样本和截图保存在 Git 忽略的 `.local-qa/`：
 

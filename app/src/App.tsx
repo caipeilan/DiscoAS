@@ -12,6 +12,7 @@ import { RemarkDialog } from "./features/library/RemarkDialog";
 import { useLibrary } from "./features/library/useLibrary";
 import { Settings } from "./features/settings/Settings";
 import { HistoryView } from "./features/history/HistoryView";
+import { LoginView } from "./features/login/LoginView";
 import { useSettings } from "./features/settings/useSettings";
 import { useAppearance } from "./features/settings/useAppearance";
 import { useAppState } from "./hooks/useAppState";
@@ -204,7 +205,7 @@ export default function App() {
               const success = await library.enablePlaylist(entry);
               if (success && guideStep === 8 && entry.platform === guide.state.targetPlatform && entry.sourceId === guide.state.targetId && entry.sourceKind === guide.state.targetKind) await guide.advance(8, 9).catch(reportGuideError);
             }}
-            updatePlaylist={library.updatePlaylist} importSample={library.importSample}
+            updatePlaylist={library.updatePlaylist} starPlaylist={library.starPlaylist} movePlaylist={library.movePlaylist} importSample={library.importSample}
             discover={() => { openDiscover(); }}
           />
         )}
@@ -218,6 +219,7 @@ export default function App() {
             openDataFolder={settings.openDataFolder} openLogFolder={settings.openLogFolder} restartOnboarding={() => { void restartOnboarding(); }} />
         )}
         {page === "history" && <HistoryView />}
+        {page === "login" && <LoginView notice={notice} applyLibraryPatch={app.applyLibraryPatch} />}
         {page === "console" && <Suspense fallback={<p>{t("正在打开控制台…")}</p>}><ConsoleView controller={consoleController} /></Suspense>}
         {page === "about" && <About version={state.version} />}
         </div>

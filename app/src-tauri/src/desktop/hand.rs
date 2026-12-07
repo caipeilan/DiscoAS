@@ -193,7 +193,7 @@ async fn cards(app: &tauri::AppHandle, music: &MusicSetting) -> Result<Vec<Arc<H
     let previous = app.state::<HandState>().prepared.lock().unwrap().clone();
     let mut prepared = HashMap::new();
     let mut cards = Vec::new();
-    let held = store(app)?.load()?.cards;
+    let held = store(app)?.load_platform(music.active_platform())?.cards;
     if !preview(app) { app.state::<super::auto_hand::AutoHandService>().set_has_cards(music.hand.enabled && !held.is_empty()); }
     for c in held.into_iter()
         .filter(|_| music.hand.enabled)
@@ -725,7 +725,7 @@ pub async fn refresh(app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let music = MusicSetting::load(app).map_err(|e| e.to_string())?;
-    app.state::<super::auto_hand::AutoHandService>().set_has_cards(music.hand.enabled && !store(app)?.load()?.cards.is_empty());
+    app.state::<super::auto_hand::AutoHandService>().set_has_cards(music.hand.enabled && !store(app)?.load_platform(music.active_platform())?.cards.is_empty());
     if !music.hand.enabled && !music.hand_discovery.enabled {
         app.state::<HandState>()
             .dismissed
@@ -965,7 +965,7 @@ pub async fn show_collected_hand_card(
     origin: Option<Rect>,
     mystery_cover: Option<String>,
 ) -> Result<(), String> {
-    store(&app)?.get(&id)?;
+    super::hand_actions::active_card(&app, &id)?;
     let rect = if let Some(rect) = origin {
         let from = window
             .inner_position()

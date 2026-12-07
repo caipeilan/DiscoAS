@@ -195,6 +195,8 @@ pub fn run() {
         .manage(desktop::hand_discovery::HandDiscoveryState::default())
         .manage(desktop::hand_dock::DockState::default())
         .manage(desktop::media_session::MediaSessionService::default())
+        .manage(desktop::platform_account::AccountService::default())
+        .manage(desktop::playback_like::PlaybackLikes::default())
         .manage(desktop::floating_window::MainAttention::default())
         .manage(desktop::hand_drag::DragState::default())
         .manage(AtomicBool::new(false))
@@ -394,6 +396,8 @@ pub fn run() {
             desktop::floating_window::set_main_attention,
             desktop::media_session::watch_media_session,
             desktop::media_session::control_media_session,
+            desktop::playback_like::playback_like_status,
+            desktop::playback_like::set_playback_like,
             desktop::hand_dock::position_hand_dock,
             desktop::hand_dock::set_hand_dock_hit_regions,
             desktop::hand_dock::save_hand_dock,
@@ -449,6 +453,16 @@ pub fn run() {
             commands::clear_discovery_history,
             commands::record_discovery_displayed,
             library::enable_playlist,
+            desktop::library::select_playlists,
+            desktop::library::refresh_playlist,
+            desktop::library::star_playlist,
+            desktop::library::move_playlist,
+            desktop::library::playlist_choices,
+            desktop::platform_account::account_list,
+            desktop::platform_account::begin_account_login,
+            desktop::platform_account::logout_account,
+            desktop::platform_account::add_account_playlist,
+            desktop::platform_account::remove_account_playlist,
             library::remove_playlist,
             library::remove_playlists,
             desktop::fonts::get_system_fonts,

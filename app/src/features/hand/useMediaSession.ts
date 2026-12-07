@@ -1,13 +1,27 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { controlMediaSession, desktop, getMediaSession, refreshMediaSession, onDesktopEvent, watchMediaSession } from "../../services/desktop";
+import { controlMediaSession, desktop, getMediaSession, refreshMediaSession, onDesktopEvent, watchMediaSession, getPlaybackLike, setPlaybackLike, type PlaybackLike } from "../../services/desktop";
 import { errorText } from "../../i18n";
 import { emptyMediaSession, mergeMediaSession, type MediaAction, type MediaSessionUpdate } from "./mediaSession";
 import { idleAutoHandState, type AutoHandState } from "./autoHandState";
 
-export function useMediaSession(visible: boolean, lock: AutoHandState = idleAutoHandState) {
+export interface MediaController {
+  state: import("./mediaSession").MediaSessionState;
+  pending: boolean;
+  error: string;
+  control: (action: MediaAction) => Promise<void>;
+  masked: boolean;
+  like?: PlaybackLike;
+  likePending?: boolean;
+  toggleLike?: () => Promise<void>;
+}
+
+export function useMediaSession(visible: boolean, lock: AutoHandState = idleAutoHandState): MediaController {
   const [state, setState] = useState(emptyMediaSession);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [like, setLike] = useState<PlaybackLike>();
+  const [likePending, setLikePending] = useState(false);
+  const likeInFlight = useRef(false);
   const [watching, setWatching] = useState(false);
   const inFlight = useRef(false);
   const [revealedToken, setRevealedToken] = useState<number | null>(null);
@@ -58,6 +72,32 @@ export function useMediaSession(visible: boolean, lock: AutoHandState = idleAuto
     finally { inFlight.current = false; setPending(false); }
   }, [state.sessionId]);
   const masked = lock.busy || revealedToken !== lock.token;
-  return useMemo(() => ({ state, pending, error, control, masked }), [state, pending, error, control, masked]);
+  useEffect(() => {
+    if (!desktop || !visible || masked) return;
+    let active = true, version = 0;
+    const read = async () => {
+      const request = ++version;
+      try {
+        const result = await getPlaybackLike();
+        if (active && request === version) setLike(previous => result.liked === null && result.canLike &&
+          previous?.trackRevision === result.trackRevision && previous.liked !== null ? { ...result, liked: previous.liked } : result);
+      } catch (error) { if (active && request === version) setError(errorText(error)); }
+    };
+    const events = [onDesktopEvent("account-changed", read), onDesktopEvent("playback-like-changed", read), onDesktopEvent("library-changed", read)];
+    void read();
+    return () => { active = false; events.forEach(event => { void event.then(stop => stop()).catch(() => {}); }); };
+  }, [visible, masked, state.trackRevision, state.platform]);
+  const toggleLike = useCallback(async () => {
+    if (likeInFlight.current || masked || !like?.canLike || like.trackRevision !== state.trackRevision) return;
+    likeInFlight.current = true;
+    setLikePending(true); setError("");
+    const liked = !like.liked;
+    try {
+      await setPlaybackLike(like.trackRevision, liked);
+      setLike(previous => previous?.trackRevision === like.trackRevision ? { ...previous, liked } : previous);
+    } catch (error) { setError(errorText(error)); }
+    finally { likeInFlight.current = false; setLikePending(false); }
+  }, [like, masked, state.trackRevision]);
+  return useMemo(() => ({ state, pending, error, control, masked, like, likePending, toggleLike }),
+    [state, pending, error, control, masked, like, likePending, toggleLike]);
 }
-export type MediaController = ReturnType<typeof useMediaSession>;

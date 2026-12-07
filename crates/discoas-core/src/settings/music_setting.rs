@@ -186,9 +186,39 @@ pub struct SourceConfig {
     #[serde(default)]
     #[serde(rename = "update_time")]
     pub updated_at: String,
-    /// 是否启用（互斥：同时只允许一个启用）
+    /// 是否启用。已启用的来源必须属于同一平台。
     #[serde(default)]
     pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceIdentity {
+    pub platform: String,
+    #[serde(rename = "id")]
+    pub source_id: String,
+    #[serde(rename = "kind")]
+    pub source_kind: String,
+}
+
+impl SourceIdentity {
+    pub fn new(platform: &str, source_id: &str, source_kind: &str) -> Self {
+        Self {
+            platform: platform.into(),
+            source_id: source_id.into(),
+            source_kind: source_kind.into(),
+        }
+    }
+
+    pub fn matches(&self, source: &SourceConfig) -> bool {
+        self.platform == source.platform && self.source_id == source.source_id
+            && self.source_kind == source.source_kind
+    }
+}
+
+impl From<&SourceConfig> for SourceIdentity {
+    fn from(source: &SourceConfig) -> Self {
+        Self::new(&source.platform, &source.source_id, &source.source_kind)
+    }
 }
 
 fn default_source_kind() -> String {
@@ -242,6 +272,8 @@ pub struct MusicSetting {
     /// 歌单/专辑列表
     #[serde(rename = "playlist_albums")]
     pub sources: Vec<SourceConfig>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub source_stars: Vec<SourceIdentity>,
 }
 
 impl Default for MusicSetting {
@@ -266,33 +298,36 @@ impl Default for MusicSetting {
             recent_exclusion_mode: HistoryExclusion::Off,
             recent_exclusion_limit: 200,
             sources: Vec::new(),
+            source_stars: Vec::new(),
         }
     }
 }
 
 impl MusicSetting {
+    pub fn active_platform(&self) -> Option<&str> {
+        self.sources.iter().find(|source| source.enabled).map(|source| source.platform.as_str())
+    }
+
+    pub fn enabled_sources(&self) -> impl Iterator<Item = &SourceConfig> {
+        let platform = self.active_platform();
+        self.sources.iter().filter(move |source| source.enabled && Some(source.platform.as_str()) == platform)
+    }
+
     /// Whether prepared discovery work remains valid under another configuration.
     /// Source titles/remarks, inactive sources and keyboard bindings do not change
     /// the sampled cards. All other fields, including future additions, remain in
     /// the conservative comparison until explicitly classified as presentation-only.
     pub fn has_same_discovery_configuration(&self, other: &Self) -> bool {
-        let enabled = self.sources.iter().find(|source| source.enabled);
-        let other_enabled = other.sources.iter().find(|source| source.enabled);
-        let same_source = match (enabled, other_enabled) {
-            (None, None) => true,
-            (Some(left), Some(right)) => {
-                left.platform == right.platform
-                    && left.source_id == right.source_id
-                    && left.source_kind == right.source_kind
-            }
-            _ => false,
+        let identities = |setting: &Self| {
+            setting.enabled_sources().map(SourceIdentity::from).collect::<std::collections::BTreeSet<_>>()
         };
-        if !same_source {
+        if identities(self) != identities(other) {
             return false;
         }
         let comparable = |setting: &Self| {
             let mut copy = setting.clone();
             copy.sources.clear();
+            copy.source_stars.clear();
             copy.discovery_shortcut.clear();
             copy.discovery_keybindings = DiscoveryKeybindings::default();
             let hand_enabled = copy.hand.enabled;
@@ -324,18 +359,11 @@ impl MusicSetting {
         Ok(())
     }
 
-    /// 互斥启用校验：多个 enabled 时只保留第一个。
-    /// 对照旧版 `save()` line 64-70 的逻辑。
+    /// 第一个启用项决定平台，同平台的其他启用项一并保留。
     pub fn normalize_enabled_exclusivity(&mut self) {
-        let mut have_enabled = false;
-        for pa in &mut self.sources {
-            if pa.enabled {
-                if have_enabled {
-                    pa.enabled = false;
-                } else {
-                    have_enabled = true;
-                }
-            }
+        let platform = self.active_platform().map(str::to_owned);
+        for source in &mut self.sources {
+            source.enabled &= Some(source.platform.as_str()) == platform.as_deref();
         }
     }
 
@@ -388,6 +416,7 @@ fn load_from_path(path: &Path) -> AppResult<MusicSetting> {
     }
     let content = std::fs::read_to_string(path)?;
     let mut setting: MusicSetting = serde_json::from_str(&content)?;
+    setting.normalize_enabled_exclusivity();
     setting.normalize_preferences();
     Ok(setting)
 }

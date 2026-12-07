@@ -1,0 +1,14 @@
+.account-list { display: grid; gap: 12px; min-width: 0; }
+:root:is([data-skin="curry-udon"], [data-skin="indigestion"]) .account-list { padding-inline: 7px; }
+.account-panel { border: 1px solid var(--border); border-radius: var(--radius-lg, 10px); background: var(--surface); min-width: 0; }
+.account-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+.account-title { flex: 1 1 200px; display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 32px; text-align: left; }
+.account-disclosure { border: 0; border-radius: 6px; padding: 4px; color: inherit; background: transparent; }
+.account-disclosure:hover { background: var(--surface-hover); }
+.account-disclosure > .app-icon { margin-left: auto; }
+.account-disclosure[aria-expanded="true"] > .app-icon { transform: rotate(180deg); }
+.account-title strong { white-space: nowrap; }
+.account-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-options { padding: 0 12px 6px; }
+.account-option { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 4px 8px 30px; min-height: 42px; border-top: 1px solid var(--border); }
+.account-option > span { margin-right: auto; min-width: 0; overflow-wrap: anywhere; }

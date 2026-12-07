@@ -9,6 +9,14 @@ const compile = (path) => ts.transpileModule(fs.readFileSync(new URL(path, impor
 const model = await import(`data:text/javascript;base64,${Buffer.from(compile("../src/features/library/libraryModel.ts")).toString("base64")}`);
 const hookSource = compile("../src/features/library/useLibrary.ts");
 
+test("starred sources stay above all others without replacing their order or covers", () => {
+  const source = (sourceId, title, starred) => ({ platform: "NeteaseCloudMusic", sourceKind: "playlist", sourceId, title, starred, remark: "", updatedAt: "" });
+  const original = [source("1", "X", false), source("2", "Z", true), source("3", "A", false)];
+  assert.deepEqual(model.filterLibrary(original, "", "", "name", "en").map(model.sourceKey), [original[1], original[2], original[0]].map(model.sourceKey));
+  const merged = model.mergeLibraryEntries(original, { settings: { sources: original, sourceStars: [original[2]] }, updatedSources: [] });
+  assert.deepEqual(model.filterLibrary(merged, "", "", "added", "en").map(model.sourceKey), [original[2], original[0], original[1]].map(model.sourceKey));
+});
+
 test("versioned snapshots reuse unchanged covers and discard removed or replaced artwork", () => {
   const original = {platform:"LocalMusic",sourceKind:"playlist",sourceId:"one",coverDataUri:"image",coverRevision:"v1"};
   assert.deepEqual(model.libraryCoverRevisions([original]), {"LocalMusic/playlist/one":"v1"});

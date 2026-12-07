@@ -124,7 +124,7 @@ YouTube 支持 `playlist` / `video`；Bilibili 支持 `video` / `favorites` / `c
 
 ## 发现状态、替换与预览
 
-`DiscoveryBatch.state` / `get_state()` 提供 `DiscoveryStateDto`：歌曲、当前批次 epoch、当前来源经历史排除后的唯一歌曲数、剩余替换次数及对应功能开关。卡池数量不减去预加载临时预留。`preload_deduplication` 开关默认关闭；开启后当前和等待批次之间避重，小卡池不足一批时保留已准备队列并停止填充，不循环重抽、不提前记历史。
+`DiscoveryBatch.state` / `get_state()` 提供 `DiscoveryStateDto`：歌曲、当前批次 epoch、启用来源合并并经历史排除后的唯一歌曲数、剩余替换次数及对应功能开关。同一平台可以启用多个来源，批次内的歌曲保留各自来源身份。`DiscoveryService::active_song_count` 返回历史排除前的唯一曲目数。卡池数量不减去预加载临时预留。`preload_deduplication` 默认关闭；开启后当前和等待批次之间避重，小卡池不足一批时保留已准备队列并停止填充。
 
 `discovery_weighting` 默认为关闭的均匀抽样。真实新批次展示推进当前平台轮次；选择与实际显示替补记录事件，替补不推进整轮。预加载、预览和取消后复用不推进；关闭抽样开关时仍记录真实事件，以保证再次开启时已按发现次数恢复。基础权重、入选/选择扣减、恢复发现次数、久未出现加权起点、每次加权和最大权重均可配置。扣减线性恢复，权重始终为正且有上限；数值范围及 `boost_after_batches >= recovery_batches`、`max_weight >= base_weight` 由核心校验。
 

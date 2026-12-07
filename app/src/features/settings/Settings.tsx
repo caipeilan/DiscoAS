@@ -84,7 +84,7 @@ export function Settings({
     () => !sameGuiPreferences(guiDraft, state.guiSettings),
     [guiDraft, state.guiSettings],
   );
-  const enabledSource = state.sources.find((entry) => entry.enabled);
+  const enabledSources = state.sources.filter((entry) => entry.enabled);
   const total =
     draft.normalSongCount +
     (draft.mysterySongsEnabled ? draft.mysterySongCount : 0);
@@ -225,7 +225,8 @@ export function Settings({
         {panel("weighting", <>
         <WeightingSettings mode={draft.weightingMode} traditional={draft.discoveryWeighting} ranked={draft.rankedWeighting}
           onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
-          songCount={enabledSource?.songCount || 0} sourceIdentity={enabledSource ? JSON.stringify([enabledSource.platform, enabledSource.sourceKind, enabledSource.sourceId]) : ""}
+          songCount={state.activeSongCount ?? enabledSources[0]?.songCount ?? 0}
+          sourceIdentity={JSON.stringify(enabledSources.map(entry => JSON.stringify([entry.platform, entry.sourceKind, entry.sourceId])).sort())}
           drawCount={total} />
         </>)}
         {panel("cover", <section className="settings-section"><h2>{t("神秘歌曲封面")}</h2>

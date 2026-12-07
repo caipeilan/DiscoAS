@@ -4,7 +4,7 @@ import type { AppStateController } from "../../hooks/useAppState";
 import type { Notice } from "../../hooks/useNotice";
 import { call, desktop, onDesktopEvent, listenFileDrop } from "../../services/desktop";
 import { t, currentLocale, errorText, isCancelledError } from "../../i18n";
-import { filterLibrary, sourceKey } from "./libraryModel";
+import { filterLibrary, sourceIdentity, sourceKey } from "./libraryModel";
 import type { LibrarySort } from "./libraryModel";
 
 /** Owns source editing and cancellable network operations, independently of discovery. */
@@ -115,10 +115,12 @@ export function useLibrary(app: AppStateController, notice: Notice) {
         setProgress({ requestId: task.requestId, phase: "fetching", completed: 0, total: null });
         setOperationSummary(entries.length > 1 ? t("更新 {p0} / {p1}", { p0: completed + failed + 1, p1: entries.length }) : "");
         try {
-          await applyLibraryPatch(await call<LibraryPatch>("import_playlist", {
+          await applyLibraryPatch(await (entry.managedRecommendation ?
+            call<LibraryPatch>("refresh_playlist", { source: sourceIdentity(entry), requestId: task.requestId }) :
+            call<LibraryPatch>("import_playlist", {
             platform: entry.platform, sourceKind: entry.sourceKind, sourceInput: entry.sourceId,
             remark: entry.remark, requestId: task.requestId,
-          }));
+          })));
           completed++;
         } catch (error) {
           if (isCancelledError(error)) { task.stopped = true; break; }
@@ -138,9 +140,15 @@ export function useLibrary(app: AppStateController, notice: Notice) {
     const keys = new Set(entries.map(sourceKey));
     void updateEntries(state.sources.filter(entry => keys.has(sourceKey(entry))), "bulk-update");
   };
-  const enablePlaylist = (entry: SourceSummary) => action(sourceKey(entry), "enable_playlist", {
-    platform: entry.platform, sourceId: entry.sourceId, sourceKind: entry.sourceKind,
-  }, t("已切换发现卡池。"));
+  const enablePlaylist = (entry: SourceSummary) => entry.enabled
+    ? action(sourceKey(entry), "select_playlists", {
+      sources: state.sources.filter(source => source.enabled && sourceKey(source) !== sourceKey(entry)).map(sourceIdentity),
+    }, t("已切换发现卡池。"))
+    : action(sourceKey(entry), "enable_playlist", { ...sourceIdentity(entry) }, t("已切换发现卡池。"));
+  const starPlaylist = (entry: SourceSummary) => action(sourceKey(entry), "star_playlist",
+    { source: sourceIdentity(entry), starred: !entry.starred });
+  const movePlaylist = (entry: SourceSummary, target: SourceSummary, after: boolean) => action("reorder", "move_playlist",
+    { source: sourceIdentity(entry), target: sourceIdentity(target), after });
   const updatePlaylist = (entry: SourceSummary) => updateEntries([entry], sourceKey(entry));
   const updateSelected = () => updateEntries(state.sources.filter((entry) => selected.has(sourceKey(entry))), "bulk-update");
   const importSample = async () => {
@@ -168,6 +176,7 @@ export function useLibrary(app: AppStateController, notice: Notice) {
   const removeSelected = () => {
     if (busy) return;
     const entries = state.sources.filter((entry) => selected.has(sourceKey(entry)));
+    if (entries.some(entry => entry.managedRecommendation)) { notice(t("请在登录页移除推荐歌单"), true); return; }
     if (entries.length) setRemove(entries);
   };
   const saveRemark = async (remark: string) => {
@@ -201,6 +210,6 @@ export function useLibrary(app: AppStateController, notice: Notice) {
     openImport: () => { setDroppedPaths([]); setImporting(true); }, closeImport: () => { setDroppedPaths([]); setImporting(false); },
     confirmRemove: (entry: SourceSummary) => setRemove([entry]), closeRemove: () => setRemove(null), importPlaylist,
     editRemark: setEditing, closeRemark: () => setEditing(null), saveRemark,
-    enablePlaylist, updatePlaylist, updateSelected, removeSelected, importSample, removePlaylist,
+    enablePlaylist, starPlaylist, movePlaylist, updatePlaylist, updateSelected, removeSelected, importSample, removePlaylist,
   };
 }

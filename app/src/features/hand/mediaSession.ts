@@ -1,5 +1,7 @@
 export interface MediaSessionState {
   revision: number;
+  trackRevision?: number;
+  platform?: string | null;
   sessionId: string;
   title: string;
   artist: string;
@@ -12,7 +14,7 @@ export interface MediaSessionState {
 export type MediaAction = "play" | "pause" | "next";
 export type MediaSessionUpdate = Omit<MediaSessionState, "coverDataUri"> & { coverDataUri?: string };
 export const emptyMediaSession: MediaSessionState = {
-  revision: 0, sessionId: "", title: "", artist: "", coverDataUri: "",
+  revision: 0, trackRevision: 0, sessionId: "", title: "", artist: "", coverDataUri: "",
   playing: false, canPlay: false, canPause: false, canNext: false,
 };
 export const mergeMediaSession = (current: MediaSessionState, next: MediaSessionUpdate): MediaSessionState =>

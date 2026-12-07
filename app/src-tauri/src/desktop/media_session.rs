@@ -28,10 +28,15 @@ use windows_future::{AsyncStatus, IAsyncOperation};
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub revision: u64,
+    pub track_revision: u64,
     pub session_id: String,
     pub platform: Option<String>,
     pub title: String,
     pub artist: String,
+    #[serde(skip)]
+    pub album: String,
+    #[serde(skip)]
+    pub track_number: u32,
     pub cover_data_uri: Arc<str>,
     pub playing: bool,
     pub can_play: bool,
@@ -47,10 +52,10 @@ pub enum Action {
 }
 enum Request {
     Watch(bool),
-    MetadataChanged,
+    MetadataChanged(u64),
     PlaybackChanged,
     Platform(Option<String>),
-    Refresh(tokio::sync::oneshot::Sender<Result<Snapshot, String>>),
+    Refresh { cover: bool, reply: tokio::sync::oneshot::Sender<Result<Snapshot, String>> },
     Cover {
         session: String,
         version: u64,
@@ -110,10 +115,13 @@ pub fn get_media_session(service: tauri::State<'_, MediaSessionService>) -> Snap
 }
 #[tauri::command]
 pub async fn refresh_media_session(app: tauri::AppHandle) -> Result<Snapshot, String> {
+    read_media_session(&app, true).await
+}
+pub(super) async fn read_media_session(app: &tauri::AppHandle, cover: bool) -> Result<Snapshot, String> {
     let (reply, result) = tokio::sync::oneshot::channel();
     app.state::<MediaSessionService>()
-        .sender(&app)?
-        .send(Request::Refresh(reply))
+        .sender(app)?
+        .send(Request::Refresh { cover, reply })
         .map_err(|_| "媒体信息读取已停止")?;
     result.await.map_err(|_| "媒体信息刷新未完成".to_string())?
 }
@@ -232,12 +240,12 @@ struct Binding {
     cover_loaded: bool,
 }
 impl Binding {
-    fn new(session: Session, sender: &mpsc::Sender<Request>) -> Self {
+    fn new(session: Session, sender: &mpsc::Sender<Request>, instance: u64) -> Self {
         let wake = sender.clone();
         let media_token = session
             .MediaPropertiesChanged(
                 &TypedEventHandler::<Session, MediaPropertiesChangedEventArgs>::new(move |_, _| {
-                    let _ = wake.send(Request::MetadataChanged);
+                    let _ = wake.send(Request::MetadataChanged(instance));
                     Ok(())
                 }),
             )
@@ -299,6 +307,7 @@ fn publish(app: &tauri::AppHandle, shared: &Mutex<Snapshot>, mut next: Snapshot)
             old.session_id != next.session_id || old.cover_data_uri != next.cover_data_uri;
         *old = next.clone();
         drop(old);
+        app.state::<super::playback_like::PlaybackLikes>().observe(&next);
         let _ = app.emit_to(
             "hand-dock",
             "media-session-changed",
@@ -310,6 +319,7 @@ fn publish(app: &tauri::AppHandle, shared: &Mutex<Snapshot>, mut next: Snapshot)
 #[serde(rename_all = "camelCase")]
 struct Update<'a> {
     revision: u64,
+    track_revision: u64,
     session_id: &'a str,
     platform: &'a Option<String>,
     title: &'a str,
@@ -324,6 +334,7 @@ struct Update<'a> {
 fn update(next: &Snapshot, cover_changed: bool) -> Update<'_> {
     Update {
         revision: next.revision,
+        track_revision: next.track_revision,
         session_id: &next.session_id,
         platform: &next.platform,
         title: &next.title,
@@ -339,6 +350,7 @@ fn read_metadata(
     binding: &mut Binding,
     next: &mut Snapshot,
     force_cover: bool,
+    notified: bool,
     sender: &mpsc::Sender<CoverJob>,
 ) -> Result<(), String> {
     binding.last_read = Instant::now();
@@ -349,9 +361,16 @@ fn read_metadata(
         .map_err(|_| "无法刷新播放器媒体信息".to_string())?;
     let title = properties.Title().unwrap_or_default().to_string();
     let artist = properties.Artist().unwrap_or_default().to_string();
-    let changed = next.title != title || next.artist != artist;
+    let album = properties.AlbumTitle().unwrap_or_default().to_string();
+    let track_number = u32::try_from(properties.TrackNumber().unwrap_or_default()).unwrap_or_default();
+    let changed = next.title != title || next.artist != artist || next.album != album || next.track_number != track_number;
+    if changed || notified {
+        next.track_revision += 1;
+    }
     next.title = title;
     next.artist = artist;
+    next.album = album;
+    next.track_number = track_number;
     if changed {
         next.cover_data_uri = Arc::from("");
     }
@@ -438,7 +457,9 @@ fn worker(
         };
         let mut control = None;
         let mut dirty = false;
+        let mut notified = false;
         let mut refresh = None;
+        let mut refresh_cover = false;
         match message {
             Ok(Request::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Ok(Request::Watch(value)) => {
@@ -446,18 +467,24 @@ fn worker(
                 dirty = true;
                 if !value {
                     binding = None;
+                    let track_revision = shared.lock().unwrap().track_revision + 1;
+                    publish(app, &shared, Snapshot { track_revision, ..Default::default() });
                     continue;
                 }
             }
-            Ok(Request::MetadataChanged) => dirty = true,
+            Ok(Request::MetadataChanged(source)) => {
+                notified = source == instance;
+                dirty = notified;
+            }
             Ok(Request::PlaybackChanged) => {}
             Ok(Request::Platform(value)) => {
                 platform = value;
                 dirty = true;
             }
-            Ok(Request::Refresh(reply)) => {
+            Ok(Request::Refresh { cover, reply }) => {
                 refresh = Some(reply);
-                dirty = true;
+                refresh_cover = cover;
+                dirty = cover;
             }
             Ok(Request::Cover {
                 session,
@@ -481,7 +508,7 @@ fn worker(
             }) => control = Some((session, action, reply)),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if !watching {
+        if !watching && refresh.is_none() && control.is_none() {
             if let Some((_, _, reply)) = control {
                 let _ = reply.send(Err("浮窗媒体控制已关闭".into()));
             }
@@ -492,10 +519,12 @@ fn worker(
         }
         let selected = select_session(&manager, platform.as_deref());
         if binding.as_ref().map(|b| &b.session) != selected.as_ref() {
-            binding = selected.map(|session| Binding::new(session, &sender));
             instance += 1;
+            binding = selected.map(|session| Binding::new(session, &sender, instance));
             dirty = true;
-            let mut next = Snapshot::default();
+            notified = false;
+            let track_revision = shared.lock().unwrap().track_revision + 1;
+            let mut next = Snapshot { track_revision, ..Default::default() };
             if let Some(binding) = &binding {
                 let source = binding
                     .session
@@ -529,6 +558,7 @@ fn worker(
                 .map_err(str::to_owned);
             control_reply = Some((reply, result));
             dirty |= matches!(action, Action::Next);
+            notified |= matches!(action, Action::Next);
         }
         let Some(binding) = binding.as_mut() else {
             if let Some(reply) = refresh {
@@ -541,13 +571,19 @@ fn worker(
         };
         let mut next = shared.lock().unwrap().clone();
         // A post-lock refresh invalidates cover work queued before the unlock.
-        if refresh.is_some() {
+        if refresh_cover {
             binding.version += 1;
             next.cover_data_uri = Arc::from("");
         }
         let mut read_result = Ok(());
-        if dirty || binding.last_read.elapsed() >= Duration::from_secs(2) {
-            read_result = read_metadata(binding, &mut next, dirty, &cover_sender);
+        if dirty || refresh.is_some() || binding.last_read.elapsed() >= Duration::from_secs(2) {
+            read_result = read_metadata(binding, &mut next, dirty, notified, &cover_sender);
+            if notified && read_result.is_err() {
+                next.track_revision += 1;
+                next.title.clear();
+                next.artist.clear();
+                next.cover_data_uri = Arc::from("");
+            }
         }
         if let Ok(info) = binding.session.GetPlaybackInfo() {
             next.playing = info.PlaybackStatus().ok() == Some(Status::Playing);

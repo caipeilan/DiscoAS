@@ -7,6 +7,7 @@ import { decodeDesktopValue, encodeDesktopArgs } from "./desktopWire";
 import type { TrayMenuSnapshot } from "../features/tray/trayMenuModel";
 import type { LibraryProgress, DiscoveryState, DiscoveryStatus, PreferencePatch, GuiSettings,
   HistoryEntry, HistoryMutation, HistoryIdentity, PreviewPointer, PreviewKey, PreviewCloseRect, HandSnapshot, HandKey, HandVisibility, HandSurface, HandDockSnapshot, HandPoint,
+  PlatformAccount, Recommendation, SourceIdentity, PlaylistChoice, LibraryPatch,
   HandDragSnapshot, HandDragIntent, HandDragEnd } from "../types";
 
 export interface PlaySongArgs { platform: string; songId: string; sourceId: string; sourceKind: string }
@@ -17,6 +18,17 @@ export const getMediaSession = () => call<MediaSessionState>("get_media_session"
 export const refreshMediaSession = () => call<MediaSessionState>("refresh_media_session");
 export const watchMediaSession = (enabled: boolean) => call<void>("watch_media_session", { enabled });
 export const controlMediaSession = (sessionId: string, action: MediaAction) => call<void>("control_media_session", { sessionId, action });
+export interface PlaybackLike { supported: boolean; canLike: boolean; liked: boolean | null; trackRevision: number }
+export const getPlaybackLike = () => call<PlaybackLike>("playback_like_status");
+export const setPlaybackLike = (trackRevision: number, liked: boolean) => call<void>("set_playback_like", { trackRevision, liked });
+export const listAccounts = () => call<PlatformAccount[]>("account_list");
+export const beginAccountLogin = (platform: string) => call<void>("begin_account_login", { platform });
+export const logoutAccount = (platform: string) => call<void>("logout_account", { platform });
+export const addAccountPlaylist = (platform: string, recommendation: Recommendation) =>
+  call<LibraryPatch>("add_account_playlist", { platform, recommendation });
+export const removeAccountPlaylist = (source: SourceIdentity) => call<LibraryPatch>("remove_account_playlist", { source });
+export const getPlaylistChoices = () => call<PlaylistChoice[]>("playlist_choices");
+export const setPlaylistChoices = (sources: SourceIdentity[]) => call<LibraryPatch>("select_playlists", { sources });
 export const setMainAttention = (active: boolean) => desktop ? call<void>("set_main_attention", { active }) : Promise.resolve();
 export interface CacheStatus { directory: string; diskBytes: number; memoryBytes: number }
 export const getCacheStatus = () => call<CacheStatus>("get_cache_status");
@@ -37,6 +49,9 @@ export type DesktopCommand =
   | "get_cache_status" | "choose_cache_directory" | "clear_cache"
   | "get_media_session" | "refresh_media_session" | "watch_media_session" | "control_media_session" | "set_main_attention"
   | "console_execute" | "console_catalog" | "console_ui_reply"
+  | "account_list" | "begin_account_login" | "logout_account" | "add_account_playlist" | "remove_account_playlist"
+  | "playback_like_status" | "set_playback_like"
+  | "playlist_choices" | "select_playlists" | "star_playlist" | "move_playlist" | "refresh_playlist"
   | "get_onboarding_state" | "advance_onboarding" | "start_onboarding"
   | "get_auto_hand_state"
   | "set_auto_hand_enabled" | "open_create_hand" | "create_hand_card"
@@ -158,6 +173,8 @@ export interface DesktopEvents {
   "auto-hand-state-changed": AutoHandState;
   "media-session-changed": MediaSessionUpdate;
   "media-session-error": string;
+  "account-changed": string;
+  "playback-like-changed": void;
   "open-settings-requested": { category: "playback" };
   "hand-dock-state-changed": HandDockSnapshot;
   "hand-dock-moved": { generation: number; point: HandPoint; surface: HandSurface };
