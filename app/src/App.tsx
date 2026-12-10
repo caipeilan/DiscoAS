@@ -17,7 +17,7 @@ import { useSettings } from "./features/settings/useSettings";
 import { useAppearance } from "./features/settings/useAppearance";
 import { useAppState } from "./hooks/useAppState";
 import { useNotice } from "./hooks/useNotice";
-import { call, onDesktopEvent, setMainAttention, configureFrontendCache } from "./services/desktop";
+import { call, onDesktopEvent, setMainAttention, configureFrontendCache, type UpdateInfo } from "./services/desktop";
 import { t, errorText } from "./i18n";
 import { CreateHandDialog } from "./features/hand/CreateHandDialog";
 import { Onboarding } from "./features/onboarding/Onboarding";
@@ -28,6 +28,7 @@ import { useConsole } from "./features/console/useConsole";
 import "./App.css";
 
 const ConsoleView = lazy(() => import("./features/console/ConsoleView"));
+const UpdateDialog = lazy(() => import("./features/updates/UpdateDialog"));
 const showLogin = false;
 
 /** Composes feature controllers and page views; desktop/feature logic lives in their modules. */
@@ -46,6 +47,7 @@ export default function App() {
   });
   const [saveError, setSaveError] = useState("");
   const [creatingHand, setCreatingHand] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const createHandler = useRef(() => {});
   useEffect(() => {
     const subscription = onDesktopEvent("open-create-hand", () => createHandler.current());
@@ -62,7 +64,9 @@ export default function App() {
   const reportGuideError = useCallback((error: unknown) => notice(errorText(error), true), [notice]);
   const guide = useOnboarding(reportGuideError);
   const guideStep = guide.state.step;
-  const attention = usePresence(!!toast || creatingHand || library.importing || !!library.remove || !!library.editing
+  const libraryDialogOpen = library.importing || !!library.remove || !!library.editing;
+  const updateOpen = !!update && !creatingHand && !libraryDialogOpen;
+  const attention = usePresence(!!toast || creatingHand || libraryDialogOpen || updateOpen
     || !app.startup && [1, 2, 6, 7, 8, 9, 10].includes(guideStep));
   useEffect(() => {
     void setMainAttention(attention.mounted).catch(error => notice(errorText(error), true));
@@ -110,13 +114,14 @@ export default function App() {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (library.importing && !busy) library.closeImport();
+      if (updateOpen) setUpdate(null);
+      else if (library.importing && !busy) library.closeImport();
       else if (library.remove && !busy) library.closeRemove();
       else if (library.editing && !busy) library.closeRemark();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [library.importing, library.remove, library.editing, busy]);
+  }, [library.importing, library.remove, library.editing, busy, updateOpen]);
   const navigate = async (next: Page) => {
     if (next === "login" && !showLogin) throw new Error(t("页面暂未开放"));
     setPage(next);
@@ -223,7 +228,10 @@ export default function App() {
         {page === "history" && <HistoryView />}
         {showLogin && page === "login" && <LoginView notice={notice} applyLibraryPatch={app.applyLibraryPatch} />}
         {page === "console" && <Suspense fallback={<p>{t("正在打开控制台…")}</p>}><ConsoleView controller={consoleController} /></Suspense>}
-        {page === "about" && <About version={state.version} />}
+        {page === "about" && <About version={state.version} notice={notice} onUpdateAvailable={info => {
+          dismiss();
+          setUpdate(info);
+        }} />}
         </div>
       </main>
       </div>
@@ -237,6 +245,9 @@ export default function App() {
         <RemoveDialog remove={library.remove} busy={busy} close={library.closeRemove} confirm={library.removePlaylist} />
       )}</Presence>
       <Presence show={!!library.editing} modal>{library.editing && <RemarkDialog key={`${library.editing.platform}-${library.editing.sourceKind}-${library.editing.sourceId}`} entry={library.editing} busy={busy === "remark"} close={library.closeRemark} save={library.saveRemark} />}</Presence>
+      <Suspense fallback={null}>
+        <Presence show={updateOpen} modal>{update && <UpdateDialog info={update} close={() => setUpdate(null)} notice={notice} />}</Presence>
+      </Suspense>
       {!library.importing && guideStep !== 7 && guideView}
     </div>
   );

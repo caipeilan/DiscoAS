@@ -1,8 +1,34 @@
 .update-section { padding: 16px 20px; max-width: 880px; }
 .update-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .update-heading h2 { margin: 0; color: var(--text); }
+.update-heading .button[aria-disabled="true"] { cursor: default; opacity: .46; }
 .update-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.update-section p { margin: 12px 0 0; overflow-wrap: anywhere; }
-.update-section .update-error { color: var(--danger); }
-.release-notes { margin-top: 12px; }
-.release-notes p { white-space: pre-wrap; }
+
+.dialog.update-dialog { width: 640px; display: flex; flex-direction: column; }
+.update-dialog .dialog-heading { flex: 0 0 auto; margin-bottom: 14px; }
+.update-dialog .dialog-actions { flex: 0 0 auto; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; }
+.update-release-notes {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding-inline-end: 6px;
+  line-height: 1.6;
+  user-select: text;
+}
+.update-release-notes > :first-child { margin-top: 0; }
+.update-release-notes > :last-child { margin-bottom: 0; }
+.update-release-notes :is(h1, h2, h3, h4, h5, h6) { margin-block: 1em .4em; line-height: 1.35; }
+.update-release-notes h1 { font-size: 1.4em; }
+.update-release-notes h2 { font-size: 1.22em; }
+.update-release-notes :is(h3, h4, h5, h6) { font-size: 1.04em; }
+.update-release-notes :is(p, ul, ol, pre, blockquote, table) { margin-block: .75em; }
+.update-release-notes :is(ul, ol) { padding-inline-start: 1.6em; }
+.update-release-notes a { color: var(--accent-text); text-decoration: underline; }
+.update-release-notes code { font-size: .94em; background: var(--surface-subtle); }
+.update-release-notes pre { overflow: auto; padding: 9px 12px; background: var(--surface-subtle); }
+.update-release-notes blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--accent-border); }
+.update-release-notes table { border-collapse: collapse; }
+.update-release-notes :is(th, td) { padding: 4px 8px; border: 1px solid var(--border); }
+.update-release-notes th { background: var(--surface-subtle); }
+.update-release-notes img { max-width: 100%; height: auto; }

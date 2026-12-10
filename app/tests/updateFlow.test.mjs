@@ -8,7 +8,7 @@ const source = ts.transpileModule(fs.readFileSync(new URL("../src/features/updat
 }).outputText;
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 async function harness() {
-  const slots = [], effects = [], requests = [];
+  const slots = [], effects = [], requests = [], releases = [], notices = [];
   let cursor = 0, mounted = true, writesAfterUnmount = 0;
   const React = {
     useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial;
@@ -23,8 +23,14 @@ async function harness() {
   });
   const { useUpdateCheck } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}#${Math.random()}`);
   const cleanups = [];
-  const render = () => { cursor = 0; const controller = useUpdateCheck(); while (effects.length) cleanups.push(effects.shift()()); return controller; };
-  return { render, requests, unmount() { cleanups.forEach((cleanup) => cleanup()); mounted = false; }, get writesAfterUnmount() { return writesAfterUnmount; } };
+  const render = () => {
+    cursor = 0;
+    const controller = useUpdateCheck(info => releases.push(info), (text, error = false) => notices.push({ text, error }));
+    while (effects.length) cleanups.push(effects.shift()());
+    return controller;
+  };
+  return { render, requests, releases, notices, unmount() { cleanups.forEach((cleanup) => cleanup()); mounted = false; },
+    get writesAfterUnmount() { return writesAfterUnmount; } };
 }
 test.after(() => { delete globalThis.__updateTest; });
 test("mount and rerender do not query releases, and repeated clicks share one request", async () => {
@@ -32,18 +38,45 @@ test("mount and rerender do not query releases, and repeated clicks share one re
   const first = app.render().check(); await app.render().check(); assert.equal(app.requests.length, 1);
   assert.equal(app.render().busy, true);
   app.requests[0].resolve({ status: "up_to_date", latestVersion: "2.0.0" }); await first;
-  assert.equal(app.render().busy, false); assert.equal(app.render().info.status, "up_to_date"); app.unmount();
+  assert.equal(app.render().busy, false);
+  assert.deepEqual(app.notices, [{ text: "当前已是最新版本", error: false }]);
+  assert.deepEqual(app.releases, []);
+  app.unmount();
 });
-test("network failure keeps a short error and permits an explicit retry", async () => {
+test("a newer release supplies its unchanged Markdown and installer links to the dialog once", async () => {
+  const app = await harness();
+  const pending = app.render().check();
+  const release = { status: "update_available", latestVersion: "2.2.1", releaseNotes: "## 更新说明\n\n- 修复歌单排序",
+    downloadUrl: "https://github.com/caipeilan/DiscoAS/releases/download/v2.2.1/DiscoAS_2.2.1_x64-setup.exe" };
+  app.requests[0].resolve(release); await pending;
+  app.render();
+  assert.deepEqual(app.releases, [release]);
+  assert.deepEqual(app.notices, []);
+  app.unmount();
+});
+test("network failure uses an error notice and permits a retry with a distinct no-release notice", async () => {
   const app = await harness(); const failed = app.render().check();
   app.requests[0].reject("错误：网络连接超时"); await failed;
-  assert.equal(app.render().error, "错误：网络连接超时"); assert.equal(app.render().info, null);
-  const retry = app.render().check(); assert.equal(app.render().error, "");
+  assert.equal(app.render().busy, false);
+  const retry = app.render().check();
   app.requests[1].resolve({ status: "no_release" }); await retry;
-  assert.equal(app.render().info.status, "no_release"); app.unmount();
+  assert.deepEqual(app.notices, [
+    { text: "错误：网络连接超时", error: true },
+    { text: "暂时没有正式发布版本", error: false },
+  ]);
+  assert.deepEqual(app.releases, []);
+  app.unmount();
 });
-test("leaving the about page rejects late results without writing to an unmounted view", async () => {
+test("leaving the about page discards a late release without updating the view or opening a dialog", async () => {
   const app = await harness(); const pending = app.render().check(); app.unmount();
   app.requests[0].resolve({ status: "update_available", latestVersion: "2.1.0" }); await pending;
   assert.equal(app.writesAfterUnmount, 0);
+  assert.deepEqual(app.releases, []);
+  assert.deepEqual(app.notices, []);
+});
+test("leaving the about page also discards a late failure notice", async () => {
+  const app = await harness(); const pending = app.render().check(); app.unmount();
+  app.requests[0].reject("错误：网络连接超时"); await pending;
+  assert.equal(app.writesAfterUnmount, 0);
+  assert.deepEqual(app.notices, []);
 });
