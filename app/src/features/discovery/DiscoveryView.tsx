@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, RefObject } from "react";
 import type { AppState, DiscoveryState, GuiSettings, Song } from "../../types";
 import type { OverlayPhase } from "../../overlayMotion";
@@ -14,11 +14,12 @@ import { Onboarding } from "../onboarding/Onboarding";
 import { useOnboarding } from "../onboarding/useOnboarding";
 import "./discovery.css";
 
-export function DiscoveryView({ state, grid, status, loading, songError, songs, playing, collecting, replacing, flipping, slotRevision, previewGui, previewPointer, previewKey, cancelling, batchRevision, overlayPhase, busy = "", cancel, discover, play, replace, manageLibrary }: {
+export function DiscoveryView({ state, grid, status, loading, entering, songError, songs, playing, collecting, replacing, flipping, slotRevision, previewGui, previewPointer, previewKey, cancelling, batchRevision, overlayPhase, busy = "", cancel, discover, play, replace, manageLibrary }: {
   state: Pick<AppState, "settings" | "guiSettings"> & { sources: Array<{ platform: string; enabled: boolean }> };
   grid: RefObject<HTMLDivElement | null>;
   status: DiscoveryState;
   loading: boolean;
+  entering: boolean;
   songError: string;
   songs: Song[];
   playing: string;
@@ -40,13 +41,17 @@ export function DiscoveryView({ state, grid, status, loading, songError, songs, 
   manageLibrary: () => void;
 }) {
   const enabled = state.sources.find((p) => p.enabled);
+  const { normalSongCount, mysterySongsEnabled, mysterySongCount } = state.settings;
+  const expectedCount = normalSongCount + (mysterySongsEnabled ? mysterySongCount : 0);
+  const cardSlots = songs.length ? songs : Array.from({ length: entering ? expectedCount : 0 }, () => undefined);
+  const slotCount = cardSlots.length;
   const body = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const [columns, setColumns] = useState(Math.min(5, Math.max(1, songs.length)));
+  const [columns, setColumns] = useState(Math.min(5, Math.max(1, slotCount)));
   const gui = previewGui || state.guiSettings;
   const preview = status.preview;
   const showBar = status.exclusionEnabled || status.replacementEnabled;
-  const active = !loading && !cancelling && !playing && !songError && !busy && overlayPhase === "open";
+  const active = !loading && !entering && !cancelling && !playing && !songError && !busy && overlayPhase === "open";
   const busySlot = flipping ?? replacing;
   const { selectedIndex, pointedIndex, inputMode, pointerMove, pointerDown, pointerLeave, focusIndex } = useKeyboardSelection({
     songs, grid, active, batchRevision, play, replace, preview, externalPointer: previewPointer, previewKey, preserveSlots: true,
@@ -69,14 +74,14 @@ export function DiscoveryView({ state, grid, status, loading, songError, songs, 
     if (guideStep === 4 && replacementCheckpoint.current.step === 4 && replacementCheckpoint.current.signature !== signature) void guide.advance(4, 5);
     replacementCheckpoint.current = { step: guideStep, signature };
   }, [guideStep, active, songs.length, overlayPhase, preview, slotRevision, guide.advance]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let frame = 0;
     const update = () => {
       if (grid.current) {
         const width = grid.current.clientWidth;
         const cardWidth = 200 * gui.discoveryCardScale;
         const gap = 45 * gui.discoveryCardScale;
-        setColumns(Math.min(5, Math.max(1, songs.length), Math.max(1, Math.floor((width + gap) / (cardWidth + gap)))));
+        setColumns(Math.min(5, Math.max(1, slotCount), Math.max(1, Math.floor((width + gap) / (cardWidth + gap)))));
       }
       if (preview && closeButton.current) {
         const rect = closeButton.current.getBoundingClientRect();
@@ -97,7 +102,7 @@ export function DiscoveryView({ state, grid, status, loading, songError, songs, 
       observer?.disconnect(); cancelAnimationFrame(frame); window.removeEventListener("resize", schedule);
       shell?.removeEventListener("transitionend", settled);
     };
-  }, [gui.discoveryCardScale, loading, overlayPhase, preview, songs, songError]);
+  }, [gui.discoveryCardScale, loading, overlayPhase, preview, slotCount, songError]);
   return (
     <div className="discovery-body" ref={body} data-input-mode={inputMode} data-preview={preview || undefined} data-onboarding-step={preview ? undefined : guideStep || undefined}
       data-hand-mode={state.settings.hand?.enabled || undefined} data-collecting={collecting || undefined}
@@ -117,7 +122,7 @@ export function DiscoveryView({ state, grid, status, loading, songError, songs, 
           <Icon name="close" />
         </button>
       </div>
-      {loading ? (
+      {loading && !entering ? (
         <div className="overlay-message" role="status">
           <Icon name="refresh" className="spin" />
           {t("正在发现歌曲…")}
@@ -138,17 +143,18 @@ export function DiscoveryView({ state, grid, status, loading, songError, songs, 
             <Icon name="arrow" />
           </button>
         </div>
-      ) : songs.length ? (
-        <div className="song-grid" ref={grid}>
-          {songs.map((song, i) => (
+      ) : slotCount ? (
+        <div className="song-grid" ref={grid} data-entering={entering || undefined} aria-busy={loading || undefined}>
+          {cardSlots.map((song, i) => (
             <div className="song-card-slot" key={i} data-preview-hover={preview && (selectedIndex === i || pointedIndex === i) || undefined}
-              data-replacing={busySlot === i || undefined} data-flipping={flipping === i || undefined} data-collected={collecting === song.songId || undefined}>
+              data-replacing={busySlot === i || undefined} data-flipping={flipping === i || undefined} data-collected={!!song && collecting === song.songId || undefined}>
               <div className="song-card-flip">
-                <button
+                {song && <button
                   className={`song-card ${song.mysteryMode ? "mystery-card" : ""} ${selectedIndex === i ? "keyboard-selected" : ""}`}
                   data-song-id={song.songId}
                   disabled={!active || busySlot === i}
                   aria-disabled={preview || undefined}
+                  aria-hidden={entering || undefined}
                   data-keyboard-selected={selectedIndex === i || undefined}
                   onFocus={() => focusIndex(i)}
                   onClick={() => { if (!preview) void play(song); }}
@@ -172,12 +178,12 @@ export function DiscoveryView({ state, grid, status, loading, songError, songs, 
                   <span className="song-artist">
                     {song.mysteryMode ? "???" : song.artistNames.join(" / ") || t("歌手信息暂不可用")}
                   </span>
-                </button>
+                </button>}
                 <div className="song-card-back" aria-hidden="true">
                   <img src={appLogo} alt="" draggable={false} />
                 </div>
               </div>
-              {status.replacementEnabled && !preview && (
+              {song && status.replacementEnabled && !preview && !entering && (
                 <button className="song-replace-button" type="button" tabIndex={-1}
                   aria-label={song.mysteryMode ? t("替换神秘歌曲") : t("替换 {p0}", { p0: song.title })}
                   disabled={!active || busySlot !== null || status.replacementsRemaining < 1}
@@ -188,7 +194,7 @@ export function DiscoveryView({ state, grid, status, loading, songError, songs, 
             </div>
           ))}
         </div>
-      ) : (
+      ) : overlayPhase !== "opening" && (
         <div className="discovery-empty">
           <Icon name="discover" size={40} />
           <h3>{enabled ? t("准备好听下一首了吗？") : t("先选择一个歌单")}</h3>
@@ -210,8 +216,9 @@ export function DiscoveryView({ state, grid, status, loading, songError, songs, 
           )}
         </div>
       )}
-      {showBar && !loading && !songError && songs.length > 0 && (
-        <div className="discovery-status-bar" data-wide={gui.discoveryBarScale > 1.5 || undefined} role="status" aria-live="polite">
+      {showBar && !songError && (entering || (!loading && songs.length > 0)) && (
+        <div className="discovery-status-bar" data-wide={gui.discoveryBarScale > 1.5 || undefined} data-reserved={entering || undefined}
+          role="status" aria-live="polite" aria-hidden={entering || undefined}>
           {status.exclusionEnabled && <span>{t("当前卡池剩{p0}首", { p0: status.remainingSongs })}</span>}
           {status.replacementEnabled && <span>{t("还可替换{p0}次", { p0: status.replacementsRemaining })}</span>}
         </div>

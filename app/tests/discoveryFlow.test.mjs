@@ -15,7 +15,7 @@ const deferred = () => {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 };
-function controller({ deferredPlayback = false, deferredReplacement = false, deferredClose = false, deferredArrival = false, failedReplacement = false, preview = false, floating = false, desktop = false, hand = false, keepDiscoveryOpen = false, failedCollection = false, cardFace = null } = {}) {
+function controller({ deferredPlayback = false, deferredReplacement = false, deferredClose = false, deferredArrival = false, failedReplacement = false, preview = false, floating = false, desktop = false, hand = false, keepDiscoveryOpen = false, failedCollection = false, cardFace = null, entranceGrid = null } = {}) {
   const ready = deferred();
   const playback = deferred();
   const replacement = deferred();
@@ -137,7 +137,7 @@ function controller({ deferredPlayback = false, deferredReplacement = false, def
     return `const {${names}} = globalThis.__discoveryTest${imports[module] ? `.${imports[module]}` : ""};`;
   });
   const page = { current: "discover" };
-  const grid = { current: cardFace ? { children: [{ querySelector: () => cardFace }] } : null };
+  const grid = { current: entranceGrid ?? (cardFace ? { children: [{ querySelector: () => cardFace }] } : null) };
   const props = { floating, page, grid, reload: async () => { reloads++; }, notice: (...args) => notices.push(args), hand: { enabled:hand, keepDiscoveryOpen:keepDiscoveryOpen } };
   return { calls, ready, playback, replacement, closing, arrival, notices, preparedBatches,
     nextCovers: () => { const pending = deferred(); coverPreparations.push(pending); return pending; },
@@ -231,6 +231,50 @@ test("cancelling during cover preparation never records the unshown batch", asyn
   await Promise.all([pending, cancelling]);
   assert.equal(render().songs.length, 0);
   assert.equal(harness.calls.some((call) => call.name === "record_discovery_displayed"), false);
+});
+
+test("discovery entrance waits for the card backs and covers, then records only a completed turn", async () => {
+  for (const [coversFirst, cancelDuringTurn] of [[true, false], [false, false], [true, true]]) {
+    const faded = deferred(), turned = deferred();
+    const animations = [];
+    const entranceGrid = {
+      animate(frames) {
+        animations.push(frames);
+        return { finished: faded.promise, cancel: faded.resolve };
+      },
+      querySelectorAll: () => [{
+        animate(frames) {
+          animations.push(frames);
+          return { finished: turned.promise, cancel: turned.resolve };
+        },
+      }],
+    };
+    const harness = controller({ floating: true, desktop: true, entranceGrid });
+    const render = await harness.mount();
+    render();
+    harness.emit("show-overlay");
+    await new Promise(setImmediate);
+    assert.deepEqual(animations, [[{ opacity: 0 }, { opacity: 1 }]]);
+    const pending = render().discover();
+    assert.equal(render().entering, true);
+    (coversFirst ? harness.ready : faded).resolve();
+    await new Promise(setImmediate);
+    assert.equal(render().songs.length, 0);
+    (coversFirst ? faded : harness.ready).resolve();
+    await new Promise(setImmediate);
+    assert.deepEqual(animations[1], [{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }]);
+    const inFlight = render();
+    assert.equal(inFlight.loading, true);
+    await inFlight.play(inFlight.songs[0]);
+    await inFlight.replace(inFlight.songs[0]);
+    assert.equal(harness.calls.some(({ name }) =>
+      ["record_discovery_displayed", "play_song", "replace_discovery_song"].includes(name)), false);
+    if (cancelDuringTurn) await inFlight.cancel();
+    else turned.resolve();
+    await pending;
+    assert.equal(render().entering, false);
+    assert.equal(harness.calls.filter(({ name }) => name === "record_discovery_displayed").length, cancelDuringTurn ? 0 : 1);
+  }
 });
 
 test("refresh and cancellation reject the old displayed song before React rerenders", async () => {

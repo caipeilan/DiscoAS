@@ -42,6 +42,12 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
   const replacingRef = useRef<number | null>(null);
   const [flipping, setFlipping] = useState<number | null>(null);
   const replacementAnimation = useRef<Animation | null>(null);
+  const [entering, setEntering] = useState(false);
+  const entranceAnimations = useRef<Animation[]>([]);
+  const stopEntrance = useCallback(() => {
+    entranceAnimations.current.forEach((animation) => animation.cancel());
+    entranceAnimations.current = [];
+  }, []);
   const [previewGui, setPreviewGui] = useState<GuiSettings | null>(null);
   const [previewPointer, setPreviewPointer] = useState<{ x: number; y: number } | null>(null);
   const [previewKey, setPreviewKey] = useState<{ event: PreviewKeyEvent; sequence: number } | null>(null);
@@ -97,7 +103,8 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
   useEffect(() => () => {
     replacementAnimation.current?.cancel();
     replacementAnimation.current = null;
-  }, []);
+    stopEntrance();
+  }, [stopEntrance]);
   const commitSongs = useCallback((batch: Song[]) => {
     commitState({ ...statusRef.current, songs: batch });
   }, [commitState]);
@@ -139,48 +146,83 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
   const stateDelivery = useRef(0);
   const invalidateBatch = useCallback((clear = true) => {
     replacementAnimation.current?.cancel();
+    stopEntrance();
     const revision = ++discoveryRequest.current;
     ++stateDelivery.current;
     pendingStatus.current = null;
     setBatchRevision(revision);
     setCollecting("");
     songsRef.current = [];
-    if (clear) setSongs([]);
+    if (clear) {
+      setEntering(false);
+      setSongs([]);
+    }
     return revision;
-  }, []);
+  }, [stopEntrance]);
   const discoveryPending = useRef<Promise<void>>(Promise.resolve());
   const cancelPromise = useRef<Promise<void>>(Promise.resolve());
   const lastRecordedDisplay = useRef("");
   useEffect(() => {
-    if (!songs.length || status.preview || (floating ? !motion.current!.visible : page.current !== "discover")) return;
+    if (loading || songError || !songs.length || status.preview || (floating ? !motion.current!.visible : page.current !== "discover")) return;
     const signature = `${discoveryRequest.current}:${JSON.stringify(songs.map((song) => [song.platform, song.songId, song.sourceId, song.sourceKind]))}`;
     if (lastRecordedDisplay.current === signature) return;
     lastRecordedDisplay.current = signature;
-    // Runs after React commits the cover-ready cards; preloaded and cancelled batches stay out of history.
+    // The entrance keeps loading active until the cover-ready fronts are visible.
     call<boolean>("record_discovery_displayed", { args: songs.map(songArgs) })
       .catch((error) => notice(errorText(error), true));
-  }, [songs, status.preview, floating, notice, page]);
+  }, [loading, songError, songs, status.preview, floating, notice, page]);
   const discover = useCallback((force = false) => {
     if (loadingRef.current || cancellingRef.current) return discoveryPending.current;
     const request = invalidateBatch();
+    const isCurrent = () => request === discoveryRequest.current;
+    const animate = floating && motion.current!.visible && !statusRef.current.preview
+      && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     loadingRef.current = true;
-    setLoading(true);
-    setSongError("");
+    const start = () => {
+      setLoading(true);
+      setSongError("");
+      setEntering(animate);
+    };
+    if (animate) flushSync(start);
+    else start();
     const task = (async () => {
       try {
+        const surface = animate ? grid.current : null;
+        const fade = surface?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
+        const faded = fade?.finished.catch(() => {});
+        if (fade) entranceAnimations.current = [fade];
         const next = await discoverBatch(force);
         const batch = await prepareBatch(next.songs);
-        if (request === discoveryRequest.current) commitState({ ...next, songs: batch });
+        if (!isCurrent()) return;
+        if (surface && faded && batch.length) {
+          await faded;
+          if (!isCurrent()) return;
+          // Mount the fronts behind the backs before starting the shared turn.
+          flushSync(() => commitState({ ...next, songs: batch }));
+          const turns = Array.from(surface.querySelectorAll<HTMLElement>(".song-card-flip"), (card) => card.animate(
+            [{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }],
+            { duration: 300, easing: "ease-in-out", fill: "both" },
+          ));
+          entranceAnimations.current = turns;
+          await Promise.all(turns.map((turn) => turn.finished.catch(() => {})));
+        } else commitState({ ...next, songs: batch });
       } catch (e) {
-        if (request === discoveryRequest.current) setSongError(errorText(e));
+        if (isCurrent()) setSongError(errorText(e));
       } finally {
-        loadingRef.current = false;
-        setLoading(false);
+        const finish = () => {
+          loadingRef.current = false;
+          setLoading(false);
+          if (isCurrent()) setEntering(false);
+        };
+        if (animate && isCurrent()) {
+          flushSync(finish);
+          stopEntrance();
+        } else finish();
       }
     })();
     discoveryPending.current = task;
     return task;
-  }, [invalidateBatch, commitState, prepareBatch]);
+  }, [invalidateBatch, commitState, prepareBatch, grid, floating, stopEntrance]);
   const cancel = useCallback(() => {
     if (cancellingRef.current) return cancelPromise.current;
     if (floating && !motion.current!.visible) return Promise.resolve();
@@ -202,6 +244,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       }
       await closing.catch((e) => notice(errorText(e), true));
       if (request === discoveryRequest.current) {
+        setEntering(false);
         commitSongs([]);
         statusRef.current = emptyDiscovery;
         setStatus(emptyDiscovery);
@@ -254,7 +297,8 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       pendingStatus.current = payload;
       const previous = statusRef.current;
       if (payload.batchEpoch !== previous.batchEpoch || payload.preview !== previous.preview
-        || playingRef.current || cancellingRef.current || replacingRef.current !== null || loadingRef.current) return;
+        || playingRef.current || cancellingRef.current || replacingRef.current !== null
+        || (loadingRef.current && !songsRef.current.length)) return;
       const next = { ...previous, ...payload };
       statusRef.current = next;
       setStatus(next);
@@ -306,7 +350,10 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
           setPreviewKey(null);
           void motion.current!.close().then(() => {
             // Preserve draft dimensions and transparency until the exit animation is hidden.
-            if (request === discoveryRequest.current) commitSongs([]);
+            if (request === discoveryRequest.current) {
+              setEntering(false);
+              commitSongs([]);
+            }
           });
         }),
       ]) attachment.then((fn) => { if (active) removers.push(fn); else fn(); });
@@ -316,7 +363,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
         const intent = motion.current!.open();
         const request = invalidateBatch();
         window.setTimeout(() => motion.current!.finishOpen(intent), 380);
-        cancelPromise.current.then(() => {
+        Promise.all([cancelPromise.current, discoveryPending.current]).then(() => {
           if (
             active &&
             request === discoveryRequest.current &&
@@ -329,7 +376,13 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
                 const batch = await prepareBatch(current.songs);
                 if (active && request === discoveryRequest.current && motion.current!.isCurrent(intent))
                   commitState({ ...current, songs: batch });
-              } else await discover();
+              } else {
+                // The current snapshot already has the status bar's layout flags.
+                const openingStatus = { ...current, songs: [] };
+                statusRef.current = openingStatus;
+                setStatus(openingStatus);
+                await discover();
+              }
             }).catch((error) => notice(errorText(error), true));
           }
         });
@@ -418,6 +471,6 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       setPlaying("");
     }
   };
-  return { songs, status, replacing, flipping, slotRevision, previewGui, previewPointer, previewKey, loading, songError, playing, collecting, cancelling,
+  return { songs, status, replacing, flipping, slotRevision, previewGui, previewPointer, previewKey, loading, entering, songError, playing, collecting, cancelling,
     batchRevision, overlayPhase, discover, cancel, play, replace };
 }
