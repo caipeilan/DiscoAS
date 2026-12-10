@@ -1,4 +1,5 @@
 //! A small, independent window for the hand's Logo and controls.
+use super::floating_window::{self, Completion, DRAG_POLL};
 use super::geometry::{Canvas, Point, Rect, Surface};
 use crate::settings::gui_setting::{GuiSetting, Skin};
 use discoas_core::hand::{HandDiscoverySettings, HandSettings};
@@ -42,13 +43,26 @@ pub struct DockState {
     generation: AtomicU64,
     visible: AtomicBool,
     ready: AtomicBool,
-    dragging: AtomicBool,
+    drag_generation: AtomicU64,
     snapshot: Mutex<Option<Snapshot>>,
     canvas: Mutex<Option<Canvas>>,
     preferred_point: Mutex<Option<Point>>,
     layout: Mutex<Option<Layout>>,
     bounds: Mutex<Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>>,
     region: Mutex<Option<(u64, Vec<Rect>, Vec<Rect>)>>,
+}
+
+impl DockState {
+    fn dragging(&self) -> bool {
+        self.drag_generation.load(Ordering::Acquire) != 0
+    }
+
+    fn owns_drag(&self, generation: u64) -> bool {
+        generation != 0
+            && self.drag_generation.load(Ordering::Acquire) == generation
+            && self.generation.load(Ordering::Acquire) == generation
+            && self.visible.load(Ordering::Acquire)
+    }
 }
 
 pub(super) use super::floating_window::show as show_window;
@@ -106,7 +120,11 @@ async fn create(app: &tauri::AppHandle) -> Result<(), String> {
                     layout.native_scale = *scale_factor;
                 }
             }
-            tauri::WindowEvent::Moved(position) if state.dragging.load(Ordering::Acquire) => {
+            tauri::WindowEvent::Moved(position) => {
+                let generation = state.drag_generation.load(Ordering::Acquire);
+                if !state.owns_drag(generation) {
+                    return;
+                }
                 let layout = state.layout.lock().unwrap().clone();
                 if let Some(layout) = layout {
                     let point = layout.canvas.point(Point {
@@ -121,7 +139,7 @@ async fn create(app: &tauri::AppHandle) -> Result<(), String> {
                         LABEL,
                         "hand-dock-moved",
                         Motion {
-                            generation: state.generation.load(Ordering::Acquire),
+                            generation,
                             point,
                             surface: Surface {
                                 left: origin.x,
@@ -155,7 +173,7 @@ async fn create(app: &tauri::AppHandle) -> Result<(), String> {
             if !visible {
                 continue;
             }
-            if state.dragging.load(Ordering::Acquire) {
+            if state.dragging() {
                 if !intercepting && super::floating_window::ignore_cursor(&window, false).is_ok() {
                     intercepting = true;
                 }
@@ -226,7 +244,7 @@ pub(super) fn hide(app: &tauri::AppHandle, generation: u64) {
     let state = app.state::<DockState>();
     state.generation.store(generation, Ordering::Release);
     state.visible.store(false, Ordering::Release);
-    state.dragging.store(false, Ordering::Release);
+    state.drag_generation.store(0, Ordering::Release);
     let _ = app.emit_to(LABEL, "hand-dock-hide", generation);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -419,7 +437,7 @@ pub async fn set_hand_dock_hit_regions(
     drawing_rects: Option<Vec<Rect>>,
 ) -> Result<(), String> {
     let state = app.state::<DockState>();
-    if state.dragging.load(Ordering::Acquire) {
+    if state.dragging() {
         return Ok(());
     }
     if state.generation.load(Ordering::Acquire) != generation
@@ -443,7 +461,7 @@ pub async fn set_hand_dock_hit_regions(
         })
         .collect();
     let mut region = state.region.lock().unwrap();
-    if state.dragging.load(Ordering::Acquire) {
+    if state.dragging() {
         return Ok(());
     }
     let drawing = drawing_rects.unwrap_or_else(|| rects.clone());
@@ -466,6 +484,7 @@ pub async fn begin_hand_dock_drag(
     generation: u64,
     cursor: Option<Point>,
 ) -> Result<Point, String> {
+    use tokio::sync::oneshot::error::TryRecvError;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetPhysicalCursorPos};
     let state = app.state::<DockState>();
@@ -480,7 +499,7 @@ pub async fn begin_hand_dock_drag(
     let origin = window
         .inner_position()
         .map_err(|_| "错误：无法定位手牌浮窗")?;
-    let size = window.inner_size().map_err(|_| "错误：手牌浮窗不可用")?;
+    let hwnd = window.hwnd().map_err(|_| "错误：手牌浮窗不可用")?.0 as isize;
     let mut start = POINT::default();
     if unsafe { GetPhysicalCursorPos(&mut start) } == 0 {
         return Err("错误：无法读取指针位置".into());
@@ -503,36 +522,79 @@ pub async fn begin_hand_dock_drag(
     }
     {
         let mut region = state.region.lock().unwrap();
+        if state.dragging()
+            || state.generation.load(Ordering::Acquire) != generation
+            || !state.visible.load(Ordering::Acquire)
+        {
+            return Err("错误：手牌浮窗不可用".into());
+        }
         super::geometry::apply_regions(&window, &[], true)?;
         *region = None;
-        state.dragging.store(true, Ordering::Release);
+        state.drag_generation.store(generation, Ordering::Release);
     }
     // Windows constrains native caption drags by the transparent window bounds.
     // Follow physical pointer deltas so the visible toolbar can reach the top.
-    let mut previous = origin;
-    let mut result = Ok(());
-    loop {
-        let mut cursor = POINT::default();
-        if unsafe { GetPhysicalCursorPos(&mut cursor) } != 0 {
-            let next =
-                PhysicalPosition::new(origin.x + cursor.x - start.x, origin.y + cursor.y - start.y);
-            if next != previous {
-                result = super::floating_window::place_confirmed(&window, next, size).await;
-                if result.is_err() {
-                    break;
-                }
-                previous = next;
+    let submit_move = |position| {
+        floating_window::dispatch(&window, move |window| {
+            if !window.state::<DockState>().owns_drag(generation) {
+                return Err("错误：手牌已关闭".into());
             }
+            floating_window::move_only(hwnd, position)
+        })
+    };
+    let result: Result<(), String> = async {
+        let mut pending: Option<Completion> = None;
+        let mut sent = origin;
+        let mut target = origin;
+        loop {
+            if !state.owns_drag(generation) {
+                return Err("错误：手牌已关闭".into());
+            }
+            let mut cursor = POINT::default();
+            let sampled = unsafe { GetPhysicalCursorPos(&mut cursor) } != 0;
+            if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } >= 0 {
+                // Finish at the last held point, even if the cursor has moved since release.
+                if let Some(completion) = pending {
+                    completion.await.map_err(|_| "错误：手牌浮窗不可用")??;
+                }
+                if target != sent {
+                    submit_move(target)?.await.map_err(|_| "错误：手牌浮窗不可用")??;
+                }
+                return Ok(());
+            }
+            if sampled {
+                target = PhysicalPosition::new(
+                    origin.x.saturating_add(cursor.x.saturating_sub(start.x)),
+                    origin.y.saturating_add(cursor.y.saturating_sub(start.y)),
+                );
+            }
+            if let Some(completion) = pending.as_mut() {
+                match completion.try_recv() {
+                    Ok(result) => {
+                        result?;
+                        pending = None;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Closed) => return Err("错误：手牌浮窗不可用".into()),
+                }
+            }
+            // At most one move is in the UI queue. The next tick uses the latest cursor.
+            if pending.is_none() && target != sent {
+                pending = Some(submit_move(target)?);
+                sent = target;
+            }
+            tokio::time::sleep(DRAG_POLL).await;
         }
-        if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } >= 0
-            || !state.visible.load(Ordering::Acquire)
-        {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(16)).await;
     }
-    state.dragging.store(false, Ordering::Release);
+    .await;
+    let owned = state.owns_drag(generation);
+    let _ = state
+        .drag_generation
+        .compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
     result?;
+    if !owned {
+        return Err("错误：手牌已关闭".into());
+    }
     let origin = window
         .inner_position()
         .map_err(|_| "错误：无法定位手牌浮窗")?;
@@ -681,5 +743,5 @@ mod display_tests {
 }
 
 pub(super) fn dragging(app: &tauri::AppHandle) -> bool {
-    app.state::<DockState>().dragging.load(Ordering::Acquire)
+    app.state::<DockState>().dragging()
 }

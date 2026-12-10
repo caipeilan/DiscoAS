@@ -30,6 +30,7 @@ export function HandDockWindow() {
   const [error, setError] = useState("");
   const [expandedWidth, setExpandedWidth] = useState(198);
   const movingRef = useRef(false), accepted = useRef(0);
+  const dragGeneration = useRef<number | null>(null);
   const current = useRef(snapshot), currentSurface = useRef(surface);
   if (!movingRef.current) { current.current = snapshot; currentSurface.current = surface; }
   const stage = useRef<HTMLDivElement>(null), dock = useRef<HTMLDivElement>(null);
@@ -42,6 +43,8 @@ export function HandDockWindow() {
 
   useEffect(() => {
     let cancelled = false;
+    let dragFrame = 0;
+    let motionGeneration = 0;
     const stops: Array<() => void> = [];
     const accept = (next: HandDockSnapshot) => {
       if (cancelled || next.generation < accepted.current) return;
@@ -59,11 +62,20 @@ export function HandDockWindow() {
       subscribe("hand-dock-state-changed", accept),
       subscribe("hand-dock-moved", (value) => {
         const old = current.current;
-        if (!old || !movingRef.current || value.generation !== accepted.current) return;
+        if (!old || value.generation !== dragGeneration.current || value.generation !== accepted.current) return;
         currentSurface.current = value.surface;
         current.current = { ...old, dockPoint: value.point };
-        if (stage.current) stage.current.style.transform = `scale(${value.surface.scale}) translate(${-value.surface.left}px, ${-value.surface.top}px)`;
-        motion.current?.(value.point);
+        motionGeneration = value.generation;
+        if (dragFrame) return;
+        dragFrame = requestAnimationFrame(() => {
+          dragFrame = 0;
+          if (motionGeneration !== dragGeneration.current || motionGeneration !== accepted.current) return;
+          const surface = currentSurface.current;
+          const point = current.current?.dockPoint;
+          if (!surface || !point) return;
+          if (stage.current) stage.current.style.transform = `scale(${surface.scale}) translate(${-surface.left}px, ${-surface.top}px)`;
+          motion.current?.(point);
+        });
       }),
       subscribe("hand-dock-position-changed", (value) => {
         if (current.current && value.generation === accepted.current && !movingRef.current) {
@@ -81,6 +93,7 @@ export function HandDockWindow() {
     }).catch((e) => setError(errorText(e)));
     return () => {
       cancelled = true; stops.forEach((stop) => stop());
+      cancelAnimationFrame(dragFrame);
       if (confirmTimer.current) clearTimeout(confirmTimer.current);
     };
   }, []);
@@ -181,10 +194,12 @@ export function HandDockWindow() {
       beginDrag={() => Promise.resolve()}
       nativeDrag={(cursor) => call<HandPoint>("begin_hand_dock_drag", { generation: current.current!.generation, cursor })}
       dragging={(value) => {
-        if (!value) setSurface(currentSurface.current);
+        if (!value && dragGeneration.current === accepted.current) setSurface(currentSurface.current);
+        dragGeneration.current = value ? accepted.current : null;
         movingRef.current = value; setMoving(value);
       }}
       move={(next) => {
+        if (movingRef.current && dragGeneration.current !== accepted.current) return;
         current.current = { ...current.current!, dockPoint: next }; setSnapshot(current.current);
         void call("save_hand_dock", { generation: current.current.generation, point: next }).catch((e) => setError(errorText(e)));
       }}

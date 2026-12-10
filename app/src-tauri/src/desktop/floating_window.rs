@@ -1,6 +1,7 @@
 //! Frameless floating windows: framework visibility and native drawing share one lifecycle.
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 use tokio::sync::oneshot;
 use windows_sys::Win32::{
@@ -13,7 +14,8 @@ use windows_sys::Win32::{
             CallNextHookEx, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
             SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx, GWL_EXSTYLE,
             GWL_STYLE, HCBT_ACTIVATE, HHOOK, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE,
-            STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            STYLESTRUCT, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER,
             WH_CBT, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_SETTINGCHANGE, SPI_SETWORKAREA, WM_DWMCOMPOSITIONCHANGED, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE,
             WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WS_CAPTION, WS_EX_CLIENTEDGE,
             WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE,
@@ -25,7 +27,8 @@ use windows_sys::Win32::{
 const SUBCLASS_ID: usize = 0xDA50;
 const FRAME: u32 = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX;
 const EDGE: u32 = WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE | WS_EX_WINDOWEDGE;
-type Completion = oneshot::Receiver<Result<(), String>>;
+pub(super) type Completion = oneshot::Receiver<Result<(), String>>;
+pub(super) const DRAG_POLL: Duration = Duration::from_millis(8);
 
 #[derive(Default)]
 pub struct MainAttention {
@@ -397,6 +400,24 @@ fn queue_place(
         }
         Ok(())
     })
+}
+
+pub(super) fn move_only(hwnd: isize, origin: PhysicalPosition<i32>) -> Result<(), String> {
+    let moved = unsafe {
+        SetWindowPos(
+            hwnd as HWND,
+            std::ptr::null_mut(),
+            origin.x,
+            origin.y,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
+        )
+    };
+    if moved == 0 {
+        return Err("错误：无法定位浮窗窗口".into());
+    }
+    Ok(())
 }
 
 pub fn place(

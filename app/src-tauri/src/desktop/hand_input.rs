@@ -37,7 +37,12 @@ pub(super) fn observe_pointer(app: tauri::AppHandle, generation: u64) {
         let is_preview = preview(&app);
         loop {
             let drag_active = super::hand_drag::is_active(&app);
-            tokio::time::sleep(std::time::Duration::from_millis(if drag_active { 8 } else { 16 })).await;
+            tokio::time::sleep(if drag_active {
+                super::floating_window::DRAG_POLL
+            } else {
+                std::time::Duration::from_millis(16)
+            })
+            .await;
             let state = app.state::<HandState>();
             if state.generation.load(Ordering::Acquire) != generation
                 || !state.card_visible.load(Ordering::Acquire)
@@ -57,26 +62,18 @@ pub(super) fn observe_pointer(app: tauri::AppHandle, generation: u64) {
                 if last_drag != Some(pointer) {
                     // A small layered window follows the physical cursor; the
                     // hand WebView never resizes for an arbitrary drag path.
-                    use windows_sys::Win32::UI::WindowsAndMessaging::{
-                        SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE,
-                        SWP_NOZORDER,
-                    };
                     let center = Point {
                         x: pointer.0 + motion.offset.x,
                         y: pointer.1 + motion.offset.y,
                     };
                     let physical = canvas.physical(center);
-                    unsafe {
-                        SetWindowPos(
-                            motion.hwnd as windows_sys::Win32::Foundation::HWND,
-                            std::ptr::null_mut(),
+                    let _ = super::floating_window::move_only(
+                        motion.hwnd,
+                        tauri::PhysicalPosition::new(
                             (physical.x - motion.size.width as f64 / 2.0).round() as i32,
                             (physical.y - motion.size.height as f64 / 2.0).round() as i32,
-                            0,
-                            0,
-                            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
-                        );
-                    }
+                        ),
+                    );
                     last_drag = Some(pointer);
                 }
             }
