@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, RefObject } from "react";
 import type { AppState, DiscoveryState, GuiSettings, Song } from "../../types";
 import type { OverlayPhase } from "../../overlayMotion";
 import { Icon } from "../../Icon";
 import { Cover } from "../../components/Cover";
+import { appLogo } from "../../assets";
 import { t } from "../../i18n";
 import { defaultDiscoveryKeybindings } from "../settings/discoveryKeybindings";
 import { useKeyboardSelection } from "./useKeyboardSelection";
@@ -13,8 +14,9 @@ import { Onboarding } from "../onboarding/Onboarding";
 import { useOnboarding } from "../onboarding/useOnboarding";
 import "./discovery.css";
 
-export function DiscoveryView({ state, status, loading, songError, songs, playing, collecting, replacing, slotRevision, previewGui, previewPointer, previewKey, cancelling, batchRevision, overlayPhase, busy = "", cancel, discover, play, replace, manageLibrary }: {
+export function DiscoveryView({ state, grid, status, loading, songError, songs, playing, collecting, replacing, flipping, slotRevision, previewGui, previewPointer, previewKey, cancelling, batchRevision, overlayPhase, busy = "", cancel, discover, play, replace, manageLibrary }: {
   state: Pick<AppState, "settings" | "guiSettings"> & { sources: Array<{ platform: string; enabled: boolean }> };
+  grid: RefObject<HTMLDivElement | null>;
   status: DiscoveryState;
   loading: boolean;
   songError: string;
@@ -22,6 +24,7 @@ export function DiscoveryView({ state, status, loading, songError, songs, playin
   playing: string;
   collecting: string;
   replacing: number | null;
+  flipping: number | null;
   slotRevision: number[];
   previewGui: GuiSettings | null;
   previewPointer: { x: number; y: number } | null;
@@ -37,7 +40,6 @@ export function DiscoveryView({ state, status, loading, songError, songs, playin
   manageLibrary: () => void;
 }) {
   const enabled = state.sources.find((p) => p.enabled);
-  const grid = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [columns, setColumns] = useState(Math.min(5, Math.max(1, songs.length)));
@@ -45,6 +47,7 @@ export function DiscoveryView({ state, status, loading, songError, songs, playin
   const preview = status.preview;
   const showBar = status.exclusionEnabled || status.replacementEnabled;
   const active = !loading && !cancelling && !playing && !songError && !busy && overlayPhase === "open";
+  const busySlot = flipping ?? replacing;
   const { selectedIndex, pointedIndex, inputMode, pointerMove, pointerDown, pointerLeave, focusIndex } = useKeyboardSelection({
     songs, grid, active, batchRevision, play, replace, preview, externalPointer: previewPointer, previewKey, preserveSlots: true,
     layoutKey: JSON.stringify([gui.discoveryCardScale, gui.discoveryBarScale, gui.fontSize, gui.fontFamily, columns, showBar]),
@@ -139,42 +142,45 @@ export function DiscoveryView({ state, status, loading, songError, songs, playin
         <div className="song-grid" ref={grid}>
           {songs.map((song, i) => (
             <div className="song-card-slot" key={i} data-preview-hover={preview && (selectedIndex === i || pointedIndex === i) || undefined}
-              data-replacing={replacing === i || undefined} data-collected={collecting === song.songId || undefined}>
-              <button
-                className={`song-card ${song.mysteryMode ? "mystery-card" : ""} ${selectedIndex === i ? "keyboard-selected" : ""}`}
-                data-song-id={song.songId}
-                disabled={!active || replacing === i}
-                key={slotRevision[i] || 0}
-                data-replaced={Boolean(slotRevision[i]) || undefined}
-                aria-disabled={preview || undefined}
-                data-keyboard-selected={selectedIndex === i || undefined}
-                onFocus={() => focusIndex(i)}
-                onClick={() => { if (!preview) void play(song); }}
-                aria-label={
-                  state.settings.hand?.enabled ? t("加入手牌") : song.mysteryMode
-                    ? t("播放神秘歌曲")
-                    : t("播放 {p0}", { p0: song.title })
-                }
-              >
-                <div className="song-art">
-                  <Cover
-                    url={song.albumPicUrl}
-                    data={song.coverDataUri}
-                    prepared
-                    warning={song.coverError}
-                    mystery={song.mysteryMode}
-                    label={song.mysteryMode ? t("神秘歌曲") : song.title}
-                  />
+              data-replacing={busySlot === i || undefined} data-flipping={flipping === i || undefined} data-collected={collecting === song.songId || undefined}>
+              <div className="song-card-flip">
+                <button
+                  className={`song-card ${song.mysteryMode ? "mystery-card" : ""} ${selectedIndex === i ? "keyboard-selected" : ""}`}
+                  data-song-id={song.songId}
+                  disabled={!active || busySlot === i}
+                  aria-disabled={preview || undefined}
+                  data-keyboard-selected={selectedIndex === i || undefined}
+                  onFocus={() => focusIndex(i)}
+                  onClick={() => { if (!preview) void play(song); }}
+                  aria-label={
+                    state.settings.hand?.enabled ? t("加入手牌") : song.mysteryMode
+                      ? t("播放神秘歌曲")
+                      : t("播放 {p0}", { p0: song.title })
+                  }
+                >
+                  <div className="song-art">
+                    <Cover
+                      url={song.albumPicUrl}
+                      data={song.coverDataUri}
+                      prepared
+                      warning={song.coverError}
+                      mystery={song.mysteryMode}
+                      label={song.mysteryMode ? t("神秘歌曲") : song.title}
+                    />
+                  </div>
+                  <strong>{song.mysteryMode ? "???" : song.title}</strong>
+                  <span className="song-artist">
+                    {song.mysteryMode ? "???" : song.artistNames.join(" / ") || t("歌手信息暂不可用")}
+                  </span>
+                </button>
+                <div className="song-card-back" aria-hidden="true">
+                  <img src={appLogo} alt="" draggable={false} />
                 </div>
-                <strong>{song.mysteryMode ? "???" : song.title}</strong>
-                <span className="song-artist">
-                  {song.mysteryMode ? "???" : song.artistNames.join(" / ") || t("歌手信息暂不可用")}
-                </span>
-              </button>
+              </div>
               {status.replacementEnabled && !preview && (
                 <button className="song-replace-button" type="button" tabIndex={-1}
                   aria-label={song.mysteryMode ? t("替换神秘歌曲") : t("替换 {p0}", { p0: song.title })}
-                  disabled={!active || replacing !== null || status.replacementsRemaining < 1}
+                  disabled={!active || busySlot !== null || status.replacementsRemaining < 1}
                   onClick={(event) => { event.stopPropagation(); void replace(song); }}>
                   <Icon name="refresh" className={replacing === i ? "spin" : ""} />
                 </button>
@@ -211,7 +217,7 @@ export function DiscoveryView({ state, status, loading, songError, songs, playin
         </div>
       )}
       {!preview && <Onboarding state={guide.state} surface="discovery" handMode={state.settings.hand?.enabled}
-        failure={!!songError} busy={loading || cancelling || !!playing || replacing !== null}
+        failure={!!songError} busy={loading || cancelling || !!playing || busySlot !== null}
         retry={() => { void discover(true); }}
         advance={next => { void guide.advance(guideStep, next).then(async () => { if (next === 6) { await cancel(); await call("show_main"); } }); }}
         back={() => { void guide.advance(guideStep, guideStep - 1).then(async () => { if (guideStep === 3) { await cancel(); await call("show_main"); } }); }} />}

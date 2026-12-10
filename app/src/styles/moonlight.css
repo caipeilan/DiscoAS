@@ -121,7 +121,6 @@
   padding: 0;
 }
 :root[data-skin="moonlight-debussy"] .brand-mark { width: 42px; height: 42px; }
-:root[data-skin="moonlight-debussy"] :is(.brand-mark, .hand-dock-logo img) { filter: grayscale(1); }
 :root[data-skin="moonlight-debussy"] .brand strong {
   font-size: min(29px, calc(22px * var(--font-scale, 1)));
   letter-spacing: -.025em;
@@ -170,10 +169,13 @@
   border-bottom: 2px solid var(--text);
 }
 :root[data-skin="moonlight-debussy"] .page-header h1 {
-  font-size: clamp(calc(36px * var(--font-scale, 1)), calc(5.1vw * var(--font-scale, 1)), calc(56px * var(--font-scale, 1)));
-  font-weight: 850;
-  letter-spacing: -.075em;
-  line-height: 1.02;
+  font-size: calc(26px * var(--font-scale, 1));
+  font-weight: 750;
+  letter-spacing: -.025em;
+  line-height: 1.2;
+}
+@media (max-width: 680px) {
+  :root[data-skin="moonlight-debussy"] .page-header h1 { font-size: calc(21px * var(--font-scale, 1)); }
 }
 :root[data-skin="moonlight-debussy"] :is(.main-content, .page-body) > :is(.settings-topbar, .history-topbar) {
   top: calc(-1 * var(--content-padding-top));
@@ -310,13 +312,15 @@
 :root[data-skin="moonlight-debussy"] .floating-content .discovery-body > .song-grid {
   scrollbar-color: var(--control-border) transparent;
 }
-:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card {
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body :is(.song-card, .song-card-back) {
   --discovery-card-outline: var(--moonlight-card-outline);
+  border-radius: 0;
+}
+:root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card {
   --discovery-keyboard-shadow: none;
   --moonlight-frame-x: calc(10px * var(--card-scale, 1));
   --moonlight-frame-y: calc(9px * var(--card-scale, 1));
   position: relative;
-  border-radius: 0;
   scroll-margin-block-end: calc(16px * var(--card-scale, 1));
 }
 :root[data-skin="moonlight-debussy"] .floating-content .discovery-body .song-card::before,

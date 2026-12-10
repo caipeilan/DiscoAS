@@ -15,7 +15,8 @@ export default function DiscoverWindow() {
   const { toast, notice, dismiss } = useNotice();
   const { preferences, reload } = useOverlayPreferences(notice);
   const page = useRef("discover");
-  const discovery = useDiscovery({ floating: true, page, reload, notice, hand: preferences.settings.hand });
+  const grid = useRef<HTMLDivElement>(null);
+  const discovery = useDiscovery({ floating: true, page, grid, reload, notice, hand: preferences.settings.hand });
   const gui = discovery.previewGui ?? preferences.guiSettings;
   useAppearance(gui);
   useEffect(() => {
@@ -33,7 +34,7 @@ export default function DiscoverWindow() {
   };
   return <div className={`floating-shell overlay-${discovery.overlayPhase}`}>
     <main className="floating-content">
-      <DiscoveryView state={state} {...discovery}
+      <DiscoveryView state={state} grid={grid} {...discovery}
         manageLibrary={() => show("show_main")} />
     </main>
     <Presence show={!!toast}>{toast && <Toast toast={toast} dismiss={dismiss} />}</Presence>

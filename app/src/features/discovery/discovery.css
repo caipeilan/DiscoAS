@@ -1,5 +1,5 @@
 /* Cover geometry stays stable across pointer, keyboard, replacement, and preview states. */
-:root .discovery-body .song-card-slot { position: relative; container-type: inline-size; }
+:root .discovery-body .song-card-slot { position: relative; container-type: inline-size; perspective: calc(960px * var(--card-scale, 1)); }
 :root .discovery-body .song-grid, :root .discovery-body .discovery-status-bar { animation: content-enter 160ms ease; }
 :root .discovery-body .song-grid { grid-template-columns: repeat(var(--discovery-columns, 5), minmax(0, 1fr)); }
 :root .floating-content .discovery-body .song-grid { grid-template-columns: repeat(var(--discovery-columns, 5), calc(200px * var(--card-scale, 1))); }
@@ -9,16 +9,31 @@
   flex: 0 1 auto;
   padding-block-end: min(30px, calc(22px * var(--card-scale, 1)));
 }
+:root .discovery-body :is(.song-card, .song-card-back) {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-small);
+  backface-visibility: hidden;
+}
 :root .discovery-body .song-card {
   user-select: none;
   color: var(--card-font-color, var(--text));
   background: var(--card-background, var(--surface));
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: var(--shadow-small);
   transition: transform 180ms var(--ease-out), background 180ms, border-color 180ms, box-shadow 180ms;
 }
-:root .floating-content .discovery-body .song-card { border-radius: calc(12px * var(--card-scale, 1)); border-color: var(--discovery-card-outline, transparent); box-shadow: var(--shadow-floating); }
+:root .floating-content .discovery-body :is(.song-card, .song-card-back) { border-radius: calc(12px * var(--card-scale, 1)); border-color: var(--discovery-card-outline, transparent); box-shadow: var(--shadow-floating); }
+.song-card-flip { display: grid; position: relative; transform-style: preserve-3d; }
+.song-card-back {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transform: rotateY(180deg);
+  background: var(--surface);
+  --discovery-card-outline: var(--border);
+  pointer-events: none;
+}
+.song-card-back img { width: 42%; height: auto; }
 :root .discovery-body .song-art > .cover { background: var(--surface-subtle); color: var(--text-tertiary); border-radius: 7px; }
 :root .floating-content .discovery-body .song-art > .cover { border-radius: calc(8px * var(--card-scale, 1)); }
 :root .discovery-body .song-card strong { font-weight: 550; }
@@ -90,7 +105,7 @@
   gap: 0 calc(8px * var(--discovery-bar-scale, 1));
   padding: 12px 14px;
 }
-:root .discovery-body .song-card[data-replaced="true"] { animation: discovery-card-replacement 200ms var(--ease-out); }
+:root .discovery-body .song-card-slot[data-flipping] > .song-replace-button { visibility: hidden; }
 :root .discovery-body[data-preview="true"] .song-card { opacity: .25; transition: opacity 180ms, transform 180ms var(--ease-out), box-shadow 180ms; }
 :root .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot:hover:not([data-preview-hover="true"]) .song-card:not(:disabled) {
   transform: none; background: var(--card-background, var(--surface)); border-color: var(--border); box-shadow: var(--shadow-small);
@@ -101,7 +116,7 @@
   transform: translateY(-4px); background: var(--card-background-hover, var(--surface-subtle)); border-color: var(--control-border); box-shadow: var(--shadow-floating);
 }
 :root .floating-content .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot[data-preview-hover="true"] .song-card { transform: translateY(calc(-6px * var(--card-scale, 1))); border-color: var(--discovery-card-outline, transparent); }
-@keyframes discovery-card-replacement { from { opacity: .25; scale: .98; } to { opacity: 1; scale: 1; } }
+:root .discovery-body .song-card-slot[data-replacing] .song-card:disabled,
 :root .discovery-body[data-hand-mode] .song-card:disabled { opacity: 1; }
 :root .overlay-opening .discovery-body:not([data-preview="true"]) .song-card:disabled { opacity: 1; }
 .floating-shell.overlay-closing:has(.discovery-body[data-collecting]) {
@@ -113,7 +128,6 @@
 }
 .discovery-body[data-collecting] .song-replace-button { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
-  :root .discovery-body .song-card[data-replaced="true"] { animation: none; }
   :root .discovery-body .song-card, :root .discovery-body .song-replace-button { transition: none; }
   .discovery-body[data-collecting] .song-card-slot,
   .discovery-body[data-collecting] > :not(.song-grid) { transition: none; }

@@ -15,7 +15,7 @@ const deferred = () => {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 };
-function controller({ deferredPlayback = false, deferredReplacement = false, deferredClose = false, deferredArrival = false, failedReplacement = false, preview = false, floating = false, desktop = false, hand = false, keepDiscoveryOpen = false, failedCollection = false } = {}) {
+function controller({ deferredPlayback = false, deferredReplacement = false, deferredClose = false, deferredArrival = false, failedReplacement = false, preview = false, floating = false, desktop = false, hand = false, keepDiscoveryOpen = false, failedCollection = false, cardFace = null } = {}) {
   const ready = deferred();
   const playback = deferred();
   const replacement = deferred();
@@ -99,7 +99,7 @@ function controller({ deferredPlayback = false, deferredReplacement = false, def
     listenPreviewClosed: (handler) => bridge.onDesktopEvent("preview-closed", handler),
   };
   const environment = {
-    React, bridge, songData,
+    React, bridge, songData, flushSync: (commit) => commit(),
     OverlayMotion: class {
       visible = false; revision = 0;
       constructor(phase) { this.phase = phase; }
@@ -128,7 +128,7 @@ function controller({ deferredPlayback = false, deferredReplacement = false, def
     t: (message) => message, errorText: String,
   };
   const imports = {
-    react: "React", "../../services/desktop": "bridge",
+    react: "React", "react-dom": null, "../../services/desktop": "bridge",
     "../../overlayMotion": null, "../../prepareCovers": null, "../../assets": null,
     "../../platforms": null, "../../i18n": null, "./songData": "songData",
   };
@@ -137,7 +137,8 @@ function controller({ deferredPlayback = false, deferredReplacement = false, def
     return `const {${names}} = globalThis.__discoveryTest${imports[module] ? `.${imports[module]}` : ""};`;
   });
   const page = { current: "discover" };
-  const props = { floating, page, reload: async () => { reloads++; }, notice: (...args) => notices.push(args), hand: { enabled:hand, keepDiscoveryOpen:keepDiscoveryOpen } };
+  const grid = { current: cardFace ? { children: [{ querySelector: () => cardFace }] } : null };
+  const props = { floating, page, grid, reload: async () => { reloads++; }, notice: (...args) => notices.push(args), hand: { enabled:hand, keepDiscoveryOpen:keepDiscoveryOpen } };
   return { calls, ready, playback, replacement, closing, arrival, notices, preparedBatches,
     nextCovers: () => { const pending = deferred(); coverPreparations.push(pending); return pending; },
     emit: (event, payload) => events.get(event)?.(payload),
@@ -156,7 +157,7 @@ function controller({ deferredPlayback = false, deferredReplacement = false, def
 }
 
 const originalWindow = globalThis.window;
-globalThis.window = { innerWidth: 1200, addEventListener() {}, removeEventListener() {}, setTimeout: (handler) => { handler(); return 0; } };
+globalThis.window = { innerWidth: 1200, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false }), setTimeout: (handler) => { handler(); return 0; } };
 test.after(() => { globalThis.window = originalWindow; delete globalThis.__discoveryTest; });
 
 test("hand collection fades other content, keeps its source until the hand is painted, or keeps discovery open", async () => {
@@ -279,8 +280,15 @@ test("a later discovery survives an earlier playback completing", async () => {
   assert.equal(render().songs[0].songId, "track-2");
 });
 
-test("a replacement preserves the visible batch until ready and changes only its slot animation", async () => {
-  const harness = controller({ deferredReplacement: true });
+test("a cover-ready replacement commits behind the card back and locks input until the front returns", async () => {
+  const started = deferred();
+  const turned = deferred();
+  const revealed = deferred();
+  const animation = { finished: turned.promise, reverse() { this.finished = revealed.promise; }, cancel() {} };
+  const harness = controller({ deferredReplacement: true, cardFace: { animate: (frames) => {
+    started.resolve(frames);
+    return animation;
+  } } });
   const render = await harness.mount();
   harness.ready.resolve();
   await render().discover();
@@ -293,14 +301,23 @@ test("a replacement preserves the visible batch until ready and changes only its
   assert.equal(render().songs[0].songId, "track-1");
   assert.equal(render().status.replacementsRemaining, 1);
   harness.replacement.resolve();
+  assert.deepEqual(await started.promise, [{ transform: "rotateY(0deg)" }, { transform: "rotateY(180deg)" }]);
+  assert.equal(render().songs[0].songId, "track-1");
+  turned.resolve();
   await pending;
   const replaced = render();
   assert.equal(replaced.songs[0].songId, "track-2");
   assert.equal(replaced.status.replacementsRemaining, 0);
   assert.deepEqual(replaced.slotRevision, [1]);
+  assert.equal(replaced.flipping, 0);
   assert.equal(replaced.batchRevision, displayed.batchRevision);
   assert.deepEqual(harness.calls.find((call) => call.name === "replace_discovery_song").args,
     { args: { platform: "Spotify", songId: "track-1", sourceId: "source-1", sourceKind: "playlist", filename: "" }, batchEpoch: 1 });
+  await replaced.play(replaced.songs[0]);
+  assert.equal(harness.calls.filter((call) => call.name === "play_song").length, 0);
+  revealed.resolve();
+  await revealed.promise;
+  assert.equal(render().flipping, null);
 });
 
 test("failed replacements retain cards and their remaining allowance", async () => {
@@ -326,6 +343,28 @@ test("cancelled replacement responses cannot restore cards or acknowledge new hi
   await displayed.cancel();
   harness.replacement.resolve();
   await pending;
+  assert.equal(render().songs.length, 0);
+  assert.equal(harness.calls.filter((call) => call.name === "record_discovery_displayed").length, 1);
+});
+
+test("closing while a card turns cancels the animation and leaves the unseen replacement out of history", async () => {
+  const started = deferred();
+  let rejectTurn;
+  const animation = {
+    finished: new Promise((_, reject) => { rejectTurn = reject; }),
+    cancel() { rejectTurn(new Error("Cancelled")); },
+    reverse() { assert.fail("cancelled card must not reveal"); },
+  };
+  const harness = controller({ cardFace: { animate: () => { started.resolve(); return animation; } } });
+  const render = await harness.mount();
+  harness.ready.resolve();
+  await render().discover();
+  const displayed = render();
+  const pending = displayed.replace(displayed.songs[0]);
+  await started.promise;
+  await displayed.cancel();
+  await pending;
+  assert.equal(render().flipping, null);
   assert.equal(render().songs.length, 0);
   assert.equal(harness.calls.filter((call) => call.name === "record_discovery_displayed").length, 1);
 });

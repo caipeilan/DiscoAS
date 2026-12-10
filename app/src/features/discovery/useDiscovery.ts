@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { DiscoveryState, DiscoveryStatus, GuiSettings, Song, HandSettings, CollectedHandCard } from "../../types";
 import { call, desktop, discoverBatch, getDiscoveryState, replaceDiscoverySong, endDiscoveryPreview, listenDiscoveryState, listenDiscoveryStatus, listenPreviewPointer, listenPreviewKey, listenPreviewAppearance, listenPreviewClosed, onDesktopEvent, hideCurrentWindow, showCurrentWindow, isCurrentWindowVisible, openPlaybackSettings } from "../../services/desktop";
 import type { DesktopEvents } from "../../services/desktop";
@@ -23,9 +24,10 @@ const songArgs = (song: Song) => ({
 });
 
 /** Owns discovery requests, cover readiness, playback, cancellation and overlay lifecycle. */
-export function useDiscovery({ floating, page, reload, notice, hand }: {
+export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
   floating: boolean;
   page: RefObject<string>;
+  grid: RefObject<HTMLDivElement | null>;
   reload: () => Promise<void>;
   notice: Notice;
   hand?: HandSettings;
@@ -38,6 +40,8 @@ export function useDiscovery({ floating, page, reload, notice, hand }: {
   const [slotRevision, setSlotRevision] = useState<number[]>([]);
   const [replacing, setReplacing] = useState<number | null>(null);
   const replacingRef = useRef<number | null>(null);
+  const [flipping, setFlipping] = useState<number | null>(null);
+  const replacementAnimation = useRef<Animation | null>(null);
   const [previewGui, setPreviewGui] = useState<GuiSettings | null>(null);
   const [previewPointer, setPreviewPointer] = useState<{ x: number; y: number } | null>(null);
   const [previewKey, setPreviewKey] = useState<{ event: PreviewKeyEvent; sequence: number } | null>(null);
@@ -60,6 +64,39 @@ export function useDiscovery({ floating, page, reload, notice, hand }: {
     setSlotRevision((revisions) => batch.map((song, i) =>
       replacement ? (revisions[i] || 0) + (song !== previous[i] ? 1 : 0)
         : song === previous[i] ? (revisions[i] || 0) : 0));
+  }, []);
+  const presentReplacement = useCallback(async (next: DiscoveryState, index: number, isCurrent: () => boolean) => {
+    if (!isCurrent()) return;
+    replacementAnimation.current?.cancel();
+    const card = grid.current?.children[index]?.querySelector<HTMLElement>(".song-card-flip");
+    if (!card?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      commitState(next, true);
+      return;
+    }
+    const animation = card.animate(
+      [{ transform: "rotateY(0deg)" }, { transform: "rotateY(180deg)" }],
+      { duration: 180, easing: "ease-in-out", fill: "both" },
+    );
+    replacementAnimation.current = animation;
+    setFlipping(index);
+    const release = () => {
+      animation.cancel();
+      if (replacementAnimation.current === animation) {
+        replacementAnimation.current = null;
+        setFlipping(null);
+      }
+    };
+    const atBack = await animation.finished.then(isCurrent, () => false);
+    if (!atBack) { release(); return; }
+    // Paint the new front while the back is still facing the viewer.
+    flushSync(() => commitState(next, true));
+    if (animation.playState === "idle") { release(); return; }
+    animation.reverse();
+    void animation.finished.then(release, release);
+  }, [commitState, grid]);
+  useEffect(() => () => {
+    replacementAnimation.current?.cancel();
+    replacementAnimation.current = null;
   }, []);
   const commitSongs = useCallback((batch: Song[]) => {
     commitState({ ...statusRef.current, songs: batch });
@@ -101,6 +138,7 @@ export function useDiscovery({ floating, page, reload, notice, hand }: {
   const discoveryRequest = useRef(0);
   const stateDelivery = useRef(0);
   const invalidateBatch = useCallback((clear = true) => {
+    replacementAnimation.current?.cancel();
     const revision = ++discoveryRequest.current;
     ++stateDelivery.current;
     pendingStatus.current = null;
@@ -237,13 +275,19 @@ export function useDiscovery({ floating, page, reload, notice, hand }: {
       const delivery = ++stateDelivery.current;
       pendingStatus.current = null;
       const prepared = await prepareBatch(payload.songs);
-      if (
+      const isCurrent = () => (
         active && request === discoveryRequest.current && delivery === stateDelivery.current &&
         (!floating || motion.current!.visible)
-      ) {
-        const replacingSlots = payload.songs.length === songsRef.current.length
-          && payload.songs.some((song, i) => song.songId !== songsRef.current[i]?.songId);
-        commitState({ ...payload, songs: prepared }, replacingSlots);
+      );
+      if (!isCurrent()) return;
+      const changedSlots = prepared.map((song, i) => song.songId !== songsRef.current[i]?.songId ? i : -1).filter(i => i >= 0);
+      const replacingSlots = prepared.length === songsRef.current.length && changedSlots.length > 0;
+      const next = { ...payload, songs: prepared };
+      if (!payload.preview && replacingSlots && changedSlots.length === 1 && payload.replacementsRemaining < statusRef.current.replacementsRemaining) {
+        await presentReplacement(next, changedSlots[0], isCurrent);
+      } else {
+        if (changedSlots.length) replacementAnimation.current?.cancel();
+        commitState(next, replacingSlots);
       }
     }).then((fn) => {
       if (active) removers.push(fn);
@@ -306,10 +350,10 @@ export function useDiscovery({ floating, page, reload, notice, hand }: {
       active = false;
       removers.forEach((fn) => fn());
     };
-  }, [reload, discover, cancel, notice, invalidateBatch, commitSongs, commitState, prepareBatch, floating, page]);
+  }, [reload, discover, cancel, notice, invalidateBatch, commitSongs, commitState, prepareBatch, presentReplacement, floating, page]);
   const replace = async (song: Song) => {
     if (statusRef.current.preview || !statusRef.current.replacementEnabled || statusRef.current.replacementsRemaining < 1
-      || replacingRef.current !== null || playingRef.current || loadingRef.current || cancellingRef.current
+      || replacingRef.current !== null || replacementAnimation.current || playingRef.current || loadingRef.current || cancellingRef.current
       || !songsRef.current.includes(song) || (floating ? !motion.current!.visible : page.current !== "discover")) return;
     const index = songsRef.current.indexOf(song);
     const request = discoveryRequest.current;
@@ -320,8 +364,7 @@ export function useDiscovery({ floating, page, reload, notice, hand }: {
     try {
       const next = await replaceDiscoverySong(songArgs(song), epoch);
       const batch = await prepareBatch(next.songs);
-      if (request === discoveryRequest.current && !cancellingRef.current)
-        commitState({ ...next, songs: batch }, true);
+      await presentReplacement({ ...next, songs: batch }, index, () => request === discoveryRequest.current && !cancellingRef.current);
     } catch (error) {
       if (request === discoveryRequest.current) notice(errorText(error), true);
     } finally {
@@ -330,7 +373,7 @@ export function useDiscovery({ floating, page, reload, notice, hand }: {
     }
   };
   const play = async (song: Song) => {
-    if (statusRef.current.preview || replacingRef.current !== null || playingRef.current || loadingRef.current || cancellingRef.current || !songsRef.current.includes(song)
+    if (statusRef.current.preview || replacingRef.current !== null || replacementAnimation.current || playingRef.current || loadingRef.current || cancellingRef.current || !songsRef.current.includes(song)
       || (floating ? !motion.current!.visible : page.current !== "discover")) return;
     const request = discoveryRequest.current;
     ++stateDelivery.current;
@@ -375,6 +418,6 @@ export function useDiscovery({ floating, page, reload, notice, hand }: {
       setPlaying("");
     }
   };
-  return { songs, status, replacing, slotRevision, previewGui, previewPointer, previewKey, loading, songError, playing, collecting, cancelling,
+  return { songs, status, replacing, flipping, slotRevision, previewGui, previewPointer, previewKey, loading, songError, playing, collecting, cancelling,
     batchRevision, overlayPhase, discover, cancel, play, replace };
 }

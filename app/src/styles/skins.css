@@ -212,7 +212,7 @@
 
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :where(
   .main-window, .button, .select-trigger, .control-popover, .account-panel, .number-field, .shortcut-input,
-  .song-card, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
+  .song-card, .song-card-back, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
   .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error,
   .tray-menu-panel, .modal, .dialog, .toast, .inline-feedback, .settings-validation,
   .onboarding-card, .onboarding-panel, .skin-option, .search-field > input, .input, .select-search,
@@ -227,7 +227,7 @@
 }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .control-popover, .account-panel, .number-field, .shortcut-input,
-  .song-card, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
+  .song-card, .song-card-back, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
   .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error,
   .tray-menu-panel, .modal, .dialog, .toast, .inline-feedback, .settings-validation,
   .onboarding-card, .onboarding-panel, .skin-option, .search-field > input, .input, .select-search,
@@ -364,11 +364,11 @@
   --skin-frame-width: var(--skin-window-width);
   --skin-frame-outset: var(--skin-window-outset);
 }
-:root[data-skin="indigestion"][data-theme] :is(.song-card, .hand-card-face) {
+:root[data-skin="indigestion"][data-theme] :is(.song-card, .song-card-back, .hand-card-face) {
   --skin-frame-width: var(--skin-card-width);
   --skin-frame-outset: var(--skin-card-outset);
 }
-:root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .floating-content .discovery-body .song-card {
+:root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .floating-content .discovery-body :is(.song-card, .song-card-back) {
   --skin-frame-width: calc(var(--skin-card-width) * var(--card-scale, 1));
   --skin-frame-outset: 1px;
   --skin-ink: var(--discovery-card-active-ink, var(--control-border));

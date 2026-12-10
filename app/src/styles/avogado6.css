@@ -151,7 +151,7 @@
   scrollbar-color: var(--control-border) transparent;
 }
 
-:root[data-skin="avogado6"] .floating-content .discovery-body .song-card {
+:root[data-skin="avogado6"] .floating-content .discovery-body :is(.song-card, .song-card-back) {
   --card-background-hover: var(--avogado-card-hover);
   --discovery-card-outline: var(--avogado-card-outline);
   --discovery-keyboard-shadow: none;
