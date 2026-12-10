@@ -3,41 +3,64 @@ import type { CardPose } from "./handLayout";
 
 export interface DockPoint { x: number; y: number }
 export type DockDirection = "left" | "right";
+export const dockPanelGap = (diameter: number) => diameter * 3.5 / 11;
 export function dockPlaybackSide(point: DockPoint, areas: HandRect[]): "above" | "below" {
   const area = dockArea(point, areas);
   return point.y < area.top + area.height / 2 ? "below" : "above";
 }
 export function dockPlaybackHeight(diameter: number, coverScale = 1) { return Math.max(diameter, diameter * (coverScale + .5)); }
-export function dockPlaybackWidth(diameter: number, areas: HandRect[], point: DockPoint) {
-  return Math.min(diameter * 8, dockArea(point, areas).width - 16);
-}
-export function dockPlaybackRect(point: DockPoint, diameter: number, areas: HandRect[], direction: DockDirection, side: "above" | "below", coverScale = 1) {
-  const area = dockArea(point, areas), width = dockPlaybackWidth(diameter, areas, point), height = dockPlaybackHeight(diameter, coverScale);
+export function dockPlaybackRect(point: DockPoint, diameter: number, areas: HandRect[], direction: DockDirection, side: "above" | "below", coverScale = 1, bodyWidth = diameter * 8) {
+  const area = dockArea(point, areas), width = Math.min(bodyWidth, area.width - 16), height = dockPlaybackHeight(diameter, coverScale);
   const left = direction === "right" ? point.x - diameter / 2 : point.x + diameter / 2 - width;
-  const top = side === "above" ? point.y - diameter / 2 - diameter * 2 / 11 - height : point.y + diameter / 2 + diameter * 2 / 11;
+  const top = side === "above" ? point.y - diameter / 2 - dockPanelGap(diameter) - height : point.y + diameter / 2 + dockPanelGap(diameter);
   return { left: clamp(left, area.left, area.left + area.width - width), top: clamp(top, area.top, area.top + area.height - height), width, height };
 }
 
-export function dockPlaylistRect(point: DockPoint, diameter: number, areas: HandRect[], dock: HandRect, player?: HandRect) {
+export function dockControlLayout(point: DockPoint, diameter: number, areas: HandRect[], options: {
+  direction: DockDirection; side: "above" | "below"; expanded: boolean; width: number; coverScale: number; railHeight: number;
+}) {
+  const { direction, side, expanded, width, coverScale, railHeight } = options;
+  const area = dockArea(point, areas), gap = dockPanelGap(diameter);
+  const right = area.left + area.width, bottom = area.top + area.height;
+  const available = direction === "right" ? right - point.x + diameter / 2 : point.x + diameter / 2 - area.left;
+  const bodyWidth = railHeight
+    ? Math.max(diameter, Math.min(Math.max(width, diameter * 6), Math.min(available, area.width - 16) - diameter - gap))
+    : width;
+  const dock = floatingDockRect(point, expanded, diameter, areas, direction, bodyWidth);
+  const player = dockPlaybackRect(point, diameter, areas, direction, side, coverScale, bodyWidth);
+  const leading = Math.min(dock.left, player.left);
+  const trailing = Math.max(dock.left + dock.width, player.left + player.width);
+  const railLeft = trailing + gap + diameter <= right ? trailing + gap : leading - gap - diameter;
+  const height = Math.min(railHeight, area.height);
+  const railTop = side === "above" ? Math.max(dock.top + dock.height, player.top + player.height) - height : Math.min(dock.top, player.top);
+  return { dock, player, rail: {
+    left: clamp(railLeft, area.left, right - diameter), top: clamp(railTop, area.top, bottom - height),
+    width: diameter, height, maxHeight: area.height,
+  } };
+}
+
+export function dockPlaylistRect(point: DockPoint, diameter: number, areas: HandRect[], dock: HandRect, player?: HandRect, rail?: HandRect) {
   const area = dockArea(point, areas);
-  const gap = 8, top = area.top + gap, bottom = area.top + area.height - gap;
-  const width = Math.min(diameter * 7, area.width - gap * 2);
+  const margin = 8, gap = dockPanelGap(diameter), top = area.top + margin, bottom = area.top + area.height - margin;
+  const width = Math.min(diameter * 7, area.width - margin * 2);
   const preferredHeight = diameter * 5.5;
   let above = player?.top ?? dock.top;
   let below = (player?.top ?? dock.top) + (player?.height ?? dock.height);
-  above = Math.min(above, dock.top) - gap;
-  below = Math.max(below, dock.top + dock.height) + gap;
+  above = Math.min(above, dock.top, rail?.top ?? dock.top) - gap;
+  below = Math.max(below, dock.top + dock.height, rail ? rail.top + rail.height : dock.top + dock.height) + gap;
   if (Math.max(above - top, bottom - below) < diameter * 3.5) {
     above = dock.top - gap;
     below = dock.top + dock.height + gap;
   }
   const upwards = above - top > bottom - below;
-  const left = point.x < area.left + area.width / 2 ? dock.left + dock.width - width : dock.left;
+  const anchor = rail ?? dock;
+  const alignRight = rail ? rail.left >= dock.left : point.x < area.left + area.width / 2;
+  const left = alignRight ? anchor.left + anchor.width - width : anchor.left;
   return {
-    left: clamp(left, area.left + gap, area.left + area.width - width - gap),
+    left: clamp(left, area.left + margin, area.left + area.width - width - margin),
     top: upwards ? above : below,
     width,
-    maxHeight: Math.min(preferredHeight, upwards ? above - top : bottom - below),
+    maxHeight: Math.max(0, Math.min(preferredHeight, upwards ? above - top : bottom - below)),
     upwards,
   };
 }

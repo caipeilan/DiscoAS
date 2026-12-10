@@ -99,7 +99,7 @@
   .button, .icon-button, .select-trigger, .search-field input, .input,
   .active-source, .active-source > .cover, .discover-launch,
   .library-list .playlist-row, .playlist-row > .cover,
-  .hand-card-face, .hand-art, .hand-art > .cover, .hand-playback, .tray-menu-panel
+  .hand-card-face, .hand-art, .hand-art > .cover, .hand-playback, .hand-dock-rail, .hand-playlist-panel, .tray-menu-panel
 ) {
   border-radius: 0;
 }

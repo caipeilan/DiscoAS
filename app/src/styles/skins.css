@@ -213,7 +213,7 @@
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :where(
   .main-window, .button, .select-trigger, .control-popover, .account-panel, .number-field, .shortcut-input,
   .song-card, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
-  .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-error,
+  .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error,
   .tray-menu-panel, .modal, .dialog, .toast, .inline-feedback, .settings-validation,
   .onboarding-card, .onboarding-panel, .skin-option, .search-field > input, .input, .select-search,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,
@@ -228,7 +228,7 @@
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .control-popover, .account-panel, .number-field, .shortcut-input,
   .song-card, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
-  .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-error,
+  .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error,
   .tray-menu-panel, .modal, .dialog, .toast, .inline-feedback, .settings-validation,
   .onboarding-card, .onboarding-panel, .skin-option, .search-field > input, .input, .select-search,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,
@@ -310,7 +310,7 @@
   border-image-source: var(--skin-frame-accent);
   --skin-ink: var(--accent-focus);
 }
-:root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .hand-playback button:hover:not(:disabled) {
+:root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(.hand-playback, .hand-dock-rail) button:hover:not(:disabled) {
   background: var(--surface-selected);
   color: var(--accent-text);
 }
@@ -376,7 +376,7 @@
 :root[data-skin="indigestion"][data-theme] .floating-content .discovery-body .song-replace-button {
   background: var(--surface);
 }
-:root[data-skin="indigestion"][data-theme] :is(.hand-dock, .hand-playback, .modal, .dialog, .control-popover, .account-panel) {
+:root[data-skin="indigestion"][data-theme] :is(.hand-dock, .hand-playback, .hand-dock-rail, .modal, .dialog, .control-popover, .account-panel) {
   --skin-frame-width: 9px;
   --skin-frame-outset: 6px;
 }
@@ -442,14 +442,14 @@
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :where(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
   .discovery-status-bar, .discovery-heading > .icon-button, .hand-card-face, .hand-discard,
-  .hand-release-label, .hand-dock, .hand-playback, .hand-error, .tray-menu-panel, .toast,
+  .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error, .tray-menu-panel, .toast,
   .inline-feedback, .settings-validation, .onboarding-card, .onboarding-panel, .skin-option,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,
   .hand-dock .hand-show-client, .hand-dock .hand-auto-toggle, .hand-dock .hand-refresh,
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-panel
 ) {
   --skin-frame-width: var(--skin-control-width);
   --skin-frame-outset: var(--skin-control-outset);
@@ -459,26 +459,26 @@
 :where(:root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
   .discovery-status-bar, .discovery-heading > .icon-button, .hand-card-face, .hand-discard,
-  .hand-release-label, .hand-dock, .hand-playback, .hand-error, .tray-menu-panel, .toast,
+  .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error, .tray-menu-panel, .toast,
   .inline-feedback, .settings-validation, .onboarding-card, .onboarding-panel, .skin-option,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,
   .hand-dock .hand-show-client, .hand-dock .hand-auto-toggle, .hand-dock .hand-refresh,
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-panel
 )) { position: relative; }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
   .discovery-status-bar, .discovery-heading > .icon-button, .hand-card-face, .hand-discard,
-  .hand-release-label, .hand-dock, .hand-playback, .hand-error, .tray-menu-panel, .toast,
+  .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error, .tray-menu-panel, .toast,
   .inline-feedback, .settings-validation, .onboarding-card, .onboarding-panel, .skin-option,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,
   .hand-dock .hand-show-client, .hand-dock .hand-auto-toggle, .hand-dock .hand-refresh,
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-panel
 ) {
   isolation: isolate;
   border-image-width: 0;
@@ -486,14 +486,14 @@
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
   .discovery-status-bar, .discovery-heading > .icon-button, .hand-card-face, .hand-discard,
-  .hand-release-label, .hand-dock, .hand-playback, .hand-error, .tray-menu-panel, .toast,
+  .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error, .tray-menu-panel, .toast,
   .inline-feedback, .settings-validation, .onboarding-card, .onboarding-panel, .skin-option,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,
   .hand-dock .hand-show-client, .hand-dock .hand-auto-toggle, .hand-dock .hand-refresh,
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-panel
 )::before {
   content: "";
   position: absolute;
@@ -506,14 +506,14 @@
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
   .discovery-status-bar, .discovery-heading > .icon-button, .hand-card-face, .hand-discard,
-  .hand-release-label, .hand-dock, .hand-playback, .hand-error, .tray-menu-panel, .toast,
+  .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error, .tray-menu-panel, .toast,
   .inline-feedback, .settings-validation, .onboarding-card, .onboarding-panel, .skin-option,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,
   .hand-dock .hand-show-client, .hand-dock .hand-auto-toggle, .hand-dock .hand-refresh,
   .hand-dock .hand-clear, .discover-launch, .settings-section, .migration-banner,
   .import-platforms button, .import-platform-note, .form-error, .discovery-empty,
   .overlay-message, .installation-guide, .local-audio-paths, .history-records,
-  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-picker
+  .onboarding-target, .nav-item, .active-source, .account-panel, .hand-playlist-panel
 )::after {
   content: "";
   position: absolute;
@@ -524,6 +524,7 @@
   -webkit-mask-box-image: var(--skin-ink-mask) var(--skin-slice) / var(--skin-frame-width, var(--skin-control-width)) / 0 round;
 }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(.main-window, .hand-card-face, .hand-dock, .history-records) { overflow: visible; }
+:root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .hand-dock-rail { padding: 0; }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .sidebar nav { gap: 8px; }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .settings-subnavigation {
   margin-top: calc(2px + var(--skin-control-outset));

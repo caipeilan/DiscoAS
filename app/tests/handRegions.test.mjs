@@ -115,7 +115,7 @@ test("native dock motion paints without React state updates and preserves its po
   const auto = { state: { token: 0, busy: false }, pending: false, toggle: async () => {} };
   const stubs = { react, "../../assets": { appLogo: "logo" }, "../../Icon": { Icon: "icon" }, "../../i18n": { t: value => value, errorText: String },
     "../../services/desktop": { getClientHideEnabled: async () => false, onDesktopEvent: async () => () => {}, showLocalClient: async () => {}, call: async () => {} },
-    "./floatingDock": geometry, "./useAutoHandControl": { useAutoHandControl: () => auto }, "./HandPlayback": { HandPlayback: "playback" },
+    "./floatingDock": geometry, "./useAutoHandControl": { useAutoHandControl: () => auto }, "./HandPlayback": { HandPlayback: "playback", HandPlaybackControls: "playback-rail" },
     "./DockPlaylistPicker": { DockPlaylistPicker: "picker", playlistPickerId: "hand-playlist-picker" } };
   const saved = { window: globalThis.window, cancelAnimationFrame: globalThis.cancelAnimationFrame };
   globalThis.window = { matchMedia: () => ({ matches: false }) }; globalThis.cancelAnimationFrame = () => {};

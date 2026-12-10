@@ -8,8 +8,9 @@ import { sourceIdentity, sourceKey } from "../library/libraryModel";
 
 export const playlistPickerId = "hand-playlist-picker";
 
-export function DockPlaylistPicker({ style, close, load = getPlaylistChoices, apply = setPlaylistChoices }: {
+export function DockPlaylistPicker({ style, upwards, close, load = getPlaylistChoices, apply = setPlaylistChoices }: {
   style: CSSProperties;
+  upwards: boolean;
   close: () => void;
   load?: () => Promise<PlaylistChoice[]>;
   apply?: (sources: SourceIdentity[]) => Promise<unknown>;
@@ -36,29 +37,31 @@ export function DockPlaylistPicker({ style, close, load = getPlaylistChoices, ap
     catch (error) { setError(errorText(error)); }
     finally { setSaving(false); }
   };
-  return <section id={playlistPickerId} className="control-popover hand-playlist-picker" data-hand-hit data-open
+  return <section id={playlistPickerId} className="hand-playlist-picker" data-hand-hit data-open data-upwards={upwards || undefined}
     aria-label={t("切换歌单")} aria-busy={loading || saving} role="dialog" style={style}
     onKeyDown={event => { if (event.key === "Escape" && !saving) { event.stopPropagation(); close(); } }}>
-    <div className="hand-playlist-options">
-      {loading && <Icon name="refresh" className="spin" />}
-      {!loading && choices.length === 0 && !error && <span>{t("暂无歌单")}</span>}
-      {choices.map(choice => {
-        const checked = selected.includes(choice);
-        return <label key={sourceKey(choice)} data-selected={checked || undefined}>
-          <input type="checkbox" checked={checked} disabled={saving || !choice.selectable}
-            onChange={() => setSelected(items => checked ? items.filter(item => item !== choice)
-              : [...items.filter(item => item.platform === choice.platform), choice])} />
-          <PlatformIcon id={choice.platform} size={16} />
-          <span title={choice.title}>{choice.title}</span>
-          {choice.starred && <Icon name="star" className="hand-playlist-star" size={15} />}
-        </label>;
-      })}
-    </div>
-    {error && <span className="inline-error" role="alert">{error}</span>}
-    <div className="hand-playlist-actions">
-      <button type="button" className="button compact secondary" disabled={saving} onClick={close}>{t("取消")}</button>
-      <button type="button" className="button compact primary" disabled={loading || saving || selected.length === 0}
-        onClick={() => { void confirm(); }}>{t("应用")}</button>
+    <div className="control-popover hand-playlist-panel">
+      <div className="hand-playlist-options">
+        {loading && <Icon name="refresh" className="spin" />}
+        {!loading && choices.length === 0 && !error && <span>{t("暂无歌单")}</span>}
+        {choices.map(choice => {
+          const checked = selected.includes(choice);
+          return <label key={sourceKey(choice)} data-selected={checked || undefined}>
+            <input type="checkbox" checked={checked} disabled={saving || !choice.selectable}
+              onChange={() => setSelected(items => checked ? items.filter(item => item !== choice)
+                : [...items.filter(item => item.platform === choice.platform), choice])} />
+            <PlatformIcon id={choice.platform} size={16} />
+            <span title={choice.title}>{choice.title}</span>
+            {choice.starred && <Icon name="star" className="hand-playlist-star" size={15} />}
+          </label>;
+        })}
+      </div>
+      {error && <span className="inline-error" role="alert">{error}</span>}
+      <div className="hand-playlist-actions">
+        <button type="button" className="button compact secondary" disabled={saving} onClick={close}>{t("取消")}</button>
+        <button type="button" className="button compact primary" disabled={loading || saving || selected.length === 0}
+          onClick={() => { void confirm(); }}>{t("应用")}</button>
+      </div>
     </div>
   </section>;
 }

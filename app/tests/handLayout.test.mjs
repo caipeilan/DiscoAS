@@ -9,7 +9,7 @@ const { handCardSize, mergeHandCards, handLayout, hoverHandIndex, canPlayDrag, r
 const dockSource = ts.transpileModule(fs.readFileSync(new URL("../src/features/hand/floatingDock.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
 }).outputText;
-const { floatingDockRect, defaultDockPoint, settleDockPoint, dockPlaybackSide, dockPlaybackRect, dockPlaybackHeight } = await import(`data:text/javascript;base64,${Buffer.from(dockSource).toString("base64")}`);
+const { floatingDockRect, defaultDockPoint, settleDockPoint, dockPlaybackSide, dockPlaybackRect, dockPlaybackHeight, dockControlLayout, dockPlaylistRect } = await import(`data:text/javascript;base64,${Buffer.from(dockSource).toString("base64")}`);
 const settings = { side: "bottom", scale: 1, edgeOffsetPx: 12, positionPercent: 50, overlapPercent: 45, tiltDegrees: 12 };
 const area = { left: 200, top: 100, width: 1280, height: 680 };
 test("the playback row uses its monitor's vertical half and stays inside its work area", () => {
@@ -42,6 +42,26 @@ test("content-sized docks preserve the Logo anchor on both sides of the middle",
     assert.equal(floatingDockRect({x:800,y:500}, false, 44, [area], direction, width).width,44);
   }
   assert.equal(floatingDockRect({x:800,y:500},true,44,[area],"right",2000).width,area.width-16);
+});
+test("the rail stays on the right where it fits and keeps the picker off the dock at screen edges", () => {
+  const bounds = { left: -960, top: -160, width: 960, height: 660 };
+  for (const x of [-952, -480, -8]) for (const y of [-138, 478]) {
+    const point = { x, y }, diameter = 44;
+    const direction = x < -480 ? "right" : "left";
+    const { dock, player, rail } = dockControlLayout(point, diameter, [bounds], {
+      direction, side: dockPlaybackSide(point, [bounds]), expanded: true, width: 300, coverScale: 1, railHeight: 144,
+    });
+    assert.equal(direction === "right" ? dock.left + 22 : dock.left + dock.width - 22, x);
+    assert.equal(player.width, dock.width);
+    assert.ok(rail.left >= bounds.left && rail.left + rail.width <= 0);
+    assert.ok(rail.top >= bounds.top && rail.top + rail.height <= 500);
+    if (x === -8) assert.ok(rail.left + rail.width < dock.left);
+    else assert.ok(rail.left > dock.left + dock.width);
+    const picker = dockPlaylistRect(point, diameter, [bounds], dock, player, rail);
+    if (x === -8) assert.equal(picker.left, rail.left);
+    if (picker.upwards) assert.ok(picker.top < Math.min(dock.top, player.top, rail.top));
+    else assert.ok(picker.top > Math.max(dock.top + dock.height, player.top + player.height, rail.top + rail.height));
+  }
 });
 test("bottom fan fits the work area, expands around selection, and keeps hover after lifting", () => {
   const base = handLayout(10, settings, area);

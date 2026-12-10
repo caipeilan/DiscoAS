@@ -280,7 +280,7 @@ pub(super) async fn console_position(app: &tauri::AppHandle, point: Point) -> Re
         return Err("浮窗坐标应为有限数值。".into());
     }
     let generation = app.state::<DockState>().generation.load(Ordering::Acquire);
-    position_hand_dock(app.clone(), generation, point, None, None).await?;
+    position_hand_dock(app.clone(), generation, point, None).await?;
     save_hand_dock(app.clone(), generation, point).await
 }
 #[tauri::command]
@@ -289,7 +289,6 @@ pub async fn position_hand_dock(
     generation: u64,
     point: Point,
     width: Option<f64>,
-    playlist_picker_open: Option<bool>,
 ) -> Result<Surface, String> {
     let state = app.state::<DockState>();
     if state.generation.load(Ordering::Acquire) != generation
@@ -315,8 +314,7 @@ pub async fn position_hand_dock(
     let window = app
         .get_webview_window(LABEL)
         .ok_or("错误：手牌浮窗不可用")?;
-    // Keep enough horizontal room for either extension. Morphing never resizes
-    // the native window or moves its Logo; only its drawing region changes.
+    // Reserve both directions and the playlist panel before it can open.
     let diameter = 44.0 * font_size / 14.0;
     let width = width.unwrap_or_else(|| {
         if gui.skin == Skin::Classic {
@@ -330,7 +328,7 @@ pub async fn position_hand_dock(
         return Err("错误：浮窗宽度无效".into());
     }
     let center = canvas.physical(point);
-    let (origin, size) = dock_surface_geometry(center, canvas.scale, width, diameter, &gui, playlist_picker_open.unwrap_or(false));
+    let (origin, size) = dock_surface_geometry(center, canvas.scale, width, diameter, &gui);
     let native_scale = window
         .scale_factor()
         .map_err(|_| "错误：无法读取显示器信息")?;
@@ -375,13 +373,12 @@ fn dock_surface_geometry(
     width: f64,
     diameter: f64,
     gui: &GuiSetting,
-    playlist_picker_open: bool,
 ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
-    let width = if playlist_picker_open { width.max(diameter * 7.5) } else { width };
+    let width = width.max(diameter * 7.5);
     let classic_half_width = width - diameter / 2.0 + 14.0;
-    let vertical_padding =
-        diameter.max(diameter * (gui.playback_cover_scale + 0.5)) + diameter * 2.0 / 11.0 + 14.0
-        + if playlist_picker_open { diameter * 5.5 + 8.0 } else { 0.0 };
+    let gap = diameter * 3.5 / 11.0;
+    let playback = diameter.max(diameter * (gui.playback_cover_scale + 0.5)) + gap;
+    let vertical_padding = playback.max(diameter * 3.0) + diameter * 5.5 + gap + 14.0;
     let half_height = (diameter / 2.0 + vertical_padding) * scale;
     if gui.skin == Skin::Classic {
         let half_width = classic_half_width * scale;
@@ -450,10 +447,12 @@ pub async fn set_hand_dock_hit_regions(
         return Ok(());
     }
     let drawing = drawing_rects.unwrap_or_else(|| rects.clone());
-    if region.as_ref() != Some(&(generation, physical.clone(), drawing.clone())) {
+    if region.as_ref().is_none_or(|(old_generation, _, old_drawing)| {
+        *old_generation != generation || old_drawing != &drawing
+    }) {
         super::geometry::apply_regions(&window, &drawing, false)?;
-        *region = Some((generation, physical, drawing));
     }
+    *region = Some((generation, physical, drawing));
     drop(region);
     if !window.is_visible().map_err(|_| "错误：手牌浮窗不可用")? {
         show_window(&window, true)?;
@@ -625,7 +624,7 @@ mod display_tests {
                 };
                 for scale in [1.0, 1.25, 1.75, 2.0] {
                     let (origin, size) =
-                        dock_surface_geometry(center, scale, width, diameter, &classic, false);
+                        dock_surface_geometry(center, scale, width, diameter, &classic);
                     let classic_half_width = width - diameter / 2.0 + 14.0;
                     assert_eq!(
                         origin.x,
@@ -643,10 +642,10 @@ mod display_tests {
                             ..classic.clone()
                         };
                         let (origin, size) =
-                            dock_surface_geometry(center, scale, width, diameter, &gui, false);
+                            dock_surface_geometry(center, scale, width, diameter, &gui);
                         let paper_x = (width + frame_outset) * scale;
                         let paper_y =
-                            (diameter / 2.0 + diameter * 2.0 / 11.0 + playback_height + frame_outset)
+                            (diameter / 2.0 + diameter * 3.5 / 11.0 + playback_height + frame_outset)
                                 * scale;
                         assert!(f64::from(origin.x) <= center.x - paper_x);
                         assert!(f64::from(origin.x) + f64::from(size.width) >= center.x + paper_x);

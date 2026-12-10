@@ -186,7 +186,7 @@
   .settings-section, .settings-subitem, .skin-option, .segmented, .segmented button, .modal, .dialog,
   .toast, .toast-action, .control-popover, .account-panel, .installation-guide, .import-platforms button, .import-platform-note, .onboarding-card,
   .console-terminal, .tray-menu-panel, .tray-menu-item, .cover, .history-cover, .history-records, .discovery-empty,
-  .hand-card-face, .hand-art, .hand-playback, .hand-playback button, .hand-playback-cover, .hand-dock-actions
+  .hand-card-face, .hand-art, .hand-playback, .hand-playback-cover, .hand-dock-actions, .hand-dock-rail, .hand-dock-rail button
 ) {
   border-radius: 0;
 }
@@ -374,9 +374,9 @@
 }
 :root[data-skin="moonlight-debussy"] .discovery-body .discovery-status-bar > span:first-child { color: var(--text); }
 :root[data-skin="moonlight-debussy"] .discovery-body .discovery-heading > .icon-button:hover:not(:disabled) { background: var(--surface-hover); }
-:root[data-skin="moonlight-debussy"] .hand-playback { box-shadow: inset 0 0 0 1px var(--control-border); }
+:root[data-skin="moonlight-debussy"] :is(.hand-playback, .hand-dock-rail) { box-shadow: inset 0 0 0 1px var(--control-border); }
 :root[data-skin="moonlight-debussy"] .hand-dock[data-dock-expanded="true"],
-:root[data-skin="moonlight-debussy"] .control-popover.hand-playlist-picker {
+:root[data-skin="moonlight-debussy"] .control-popover.hand-playlist-panel {
   border-color: var(--control-border);
   border-radius: 0;
 }
@@ -388,7 +388,7 @@
 :root[data-skin="moonlight-debussy"] .hand-dock .hand-auto-toggle[aria-pressed="true"]:focus-visible {
   outline-color: var(--on-accent);
 }
-:root[data-skin="moonlight-debussy"] .hand-dock .hand-playlist-toggle[aria-expanded="true"] {
+:root[data-skin="moonlight-debussy"] :is(.hand-dock, .hand-dock-rail) .hand-playlist-toggle[aria-expanded="true"] {
   color: var(--text);
   background: var(--surface-selected);
   border-color: var(--control-border);

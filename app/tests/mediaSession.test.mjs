@@ -155,7 +155,7 @@ test("account changes and reopening the dock invalidate old like status replies"
   } finally { h.cleanup(); await flush(); }
 });
 
-test("the playback row hides the heart for guests and preserves the mystery art and transport controls", async () => {
+test("the playback rail hides the heart for guests and the song panel preserves the mystery art", async () => {
   const h = (type, props, ...children) => ({ type, props: { ...props, children: children.flat() } });
   const stubs = { "../../assets": { defaultMysteryCover: "default-cover" }, "../../components/Cover": { Cover: "cover" },
     "../../Icon": { Icon: "icon" }, "../../i18n": { t: value => value }, "./mediaSession": { canControlMedia, mediaToggleAction } };
@@ -166,9 +166,13 @@ test("the playback row hides the heart for guests and preserves the mystery art 
     }).outputText.replace(/import\s+\{([^}]+)\}\s+from\s+"([^"]+)";/g, (_, names, path) => {
       assert.ok(stubs[path], path); return `const {${names}} = globalThis.__mediaViewTest.stubs[${JSON.stringify(path)}];`;
     });
-    const { HandPlayback } = await import(`data:text/javascript;base64,${Buffer.from('const {h}=globalThis.__mediaViewTest;\n'+compiled).toString("base64")}`);
-    const render = (showNext, overrides = {}) => HandPlayback({ element: { current: null }, open: true, side: "below", folding: false, style: {}, finishFold() {}, showNext, mysteryCover: "custom-cover",
-      media: { state: { ...emptyMediaSession, sessionId: "player", title: "unexpected-track", artist: "unexpected-artist", canPlay: true, canNext: true }, pending: false, error: "", masked: true, control: async () => {}, ...overrides } });
+    const { HandPlayback, HandPlaybackControls } = await import(`data:text/javascript;base64,${Buffer.from('const {h}=globalThis.__mediaViewTest;\n'+compiled).toString("base64")}`);
+    const render = (showNext, overrides = {}) => {
+      const media = { state: { ...emptyMediaSession, sessionId: "player", title: "unexpected-track", artist: "unexpected-artist", canPlay: true, canNext: true }, pending: false, error: "", masked: true, control: async () => {}, ...overrides };
+      return h("dock", {},
+        HandPlayback({ element: { current: null }, open: true, side: "below", folding: false, style: {}, finishFold() {}, mysteryCover: "custom-cover", media }),
+        HandPlaybackControls({ media, showNext }));
+    };
     const row = render(false), walk = node => typeof node === "object" && node ? [node, ...(node.props?.children ?? []).flatMap(walk)] : [];
     assert.equal(JSON.stringify(row).includes("unexpected"), false);
     assert.equal(walk(row).find(node => node.type === "cover").props.url, "custom-cover");
