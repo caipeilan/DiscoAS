@@ -295,17 +295,12 @@
 :root[data-skin="moonlight-debussy"] .playlist-row[data-selected="true"] { background: var(--surface-selected); }
 :root[data-skin="moonlight-debussy"] .playlist-row > .cover { width: 42px; height: 42px; }
 :root[data-skin="moonlight-debussy"] .playlist-details h3 {
-  flex-wrap: wrap;
   font-size: calc(16px * var(--font-scale, 1));
   font-weight: 700;
   line-height: 1.2;
 }
 :root[data-skin="moonlight-debussy"] .playlist-row .platform-tag i { display: none; }
 :root[data-skin="moonlight-debussy"] .row-actions .button { min-width: 68px; }
-:root[data-skin="moonlight-debussy"] .enabled-row .row-actions .button:disabled {
-  color: var(--accent-text);
-  opacity: 1;
-}
 :root[data-skin="moonlight-debussy"] .history-records {
   border-width: 1px 0 0;
 }

@@ -464,24 +464,11 @@ a {
   min-width: 0;
 }
 .playlist-details h3 {
-  display: flex;
-  gap: 7px;
-  align-items: center;
   overflow-wrap: anywhere;
   margin-bottom: 4px;
   font-size: calc(13px * var(--font-scale, 1));
   font-weight: 550;
   line-height: 1.5;
-}
-.enabled-badge {
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-weight: 500;
-  white-space: nowrap;
-  color: var(--accent-text);
-  background: transparent;
-  padding: 0 2px;
-  font-size: calc(10px * var(--font-scale, 1));
 }
 .playlist-remark {
   color: var(--text-secondary);
@@ -495,12 +482,13 @@ a {
   flex-shrink: 0;
   gap: 5px;
 }
+.row-actions .button.primary:disabled { opacity: 1; }
 .row-actions .icon-button {
   width: 26px;
   height: 27px;
 }
 .playlist-row { position: relative; }
-.playlist-row > .source-grip { flex: 0 0 auto; width: 22px; cursor: grab; touch-action: none; }
+.playlist-row > .source-grip { flex: 0 0 auto; width: 22px; cursor: grab; touch-action: none; user-select: none; }
 .playlist-row > .source-grip:active { cursor: grabbing; }
 .playlist-row[data-drop]::after { content: ""; position: absolute; inset-inline: 0; height: 2px; background: var(--accent-focus); pointer-events: none; z-index: 1; }
 .playlist-row[data-drop="before"]::after { top: 0; }

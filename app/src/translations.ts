@@ -847,7 +847,7 @@ export const translations: Record<string, [string, string]> = {
   专辑: ["專輯", "Album"],
   首: ["首", " songs"],
   "已切换发现卡池。": ["已切換發現卡池。", "Discovery pool changed."],
-  使用中: ["使用中", "In use"],
+  启用中: ["啟用中", "Enabled"],
   启用: ["啟用", "Use"],
   "更新 {p0}": ["更新 {p0}", "Update {p0}"],
   更新歌单: ["更新歌單", "Update pool"],

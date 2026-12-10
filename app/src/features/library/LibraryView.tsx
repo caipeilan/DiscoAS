@@ -8,7 +8,7 @@ import { sourceKey } from "./libraryModel";
 import type { LibrarySort } from "./libraryModel";
 import { OperationProgress } from "./OperationProgress";
 import { Select } from "../../components/Select";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useListMotion } from "../../hooks/useListMotion";
 import { Reveal } from "../../components/Motion";
 
@@ -50,9 +50,47 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
   useListMotion(list, filtered, `${query}\n${filter}`);
   const enabledSources = state.sources.filter((p) => p.enabled);
   const enabled = enabledSources[0];
-  const dragging = useRef<SourceSummary | null>(null);
+  const dragging = useRef<{ entry: SourceSummary; handle: HTMLButtonElement; pointerId: number } | null>(null);
   const [dropTarget, setDropTarget] = useState<{ key: string; after: boolean } | null>(null);
   const canReorder = sort === "added" && !busy;
+  const stopDrag = useCallback(() => {
+    const active = dragging.current;
+    if (!active) return;
+    dragging.current = null;
+    setDropTarget(null);
+    if (active.handle.hasPointerCapture(active.pointerId)) active.handle.releasePointerCapture(active.pointerId);
+  }, []);
+  useLayoutEffect(() => { stopDrag(); }, [canReorder, filtered, stopDrag]);
+
+  // Tauri handles file drops on Windows. Pointer capture keeps playlist reordering inside the webview.
+  const dropAt = (event: PointerEvent<HTMLButtonElement>, entry: SourceSummary) => {
+    const { clientX, clientY } = event;
+    const row = event.currentTarget.ownerDocument.elementFromPoint(clientX, clientY)?.closest<HTMLElement>(".playlist-row");
+    const key = row?.dataset.motionKey;
+    if (!canReorder || !row || row.parentElement !== list.current || !key || key === sourceKeys.get(entry)) return null;
+    const target = filtered.find(source => sourceKeys.get(source) === key);
+    if (!target || !!target.starred !== !!entry.starred) return null;
+    const rect = row.getBoundingClientRect();
+    return { target, key, after: clientY > rect.top + rect.height / 2 };
+  };
+  const moveDrag = (event: PointerEvent<HTMLButtonElement>) => {
+    const active = dragging.current;
+    if (active?.pointerId !== event.pointerId) return;
+    const next = dropAt(event, active.entry);
+    setDropTarget(current => current?.key === next?.key && current?.after === next?.after
+      ? current : next && { key: next.key, after: next.after });
+  };
+  const finishDrag = (event: PointerEvent<HTMLButtonElement>) => {
+    const active = dragging.current;
+    if (active?.pointerId !== event.pointerId) return;
+    const next = dropAt(event, active.entry);
+    stopDrag();
+    if (next) void movePlaylist(active.entry, next.target, next.after);
+  };
+  const cancelDrag = (event: PointerEvent<HTMLButtonElement>) => {
+    if (dragging.current?.pointerId === event.pointerId) stopDrag();
+  };
+
   const canRemoveSelection = selected.size > 0 && !state.sources.some(entry => entry.managedRecommendation && selected.has(sourceKey(entry)));
   const normalCount = state.settings.normalSongCount;
   const mysteryCount = state.settings.mysterySongsEnabled ? state.settings.mysterySongCount : 0;
@@ -170,39 +208,24 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
               data-motion-key={sourceKeys.get(p)}
               data-onboarding-source={JSON.stringify([p.platform, p.sourceKind, p.sourceId])}
               data-drop={dropTarget?.key === sourceKeys.get(p) ? dropTarget?.after ? "after" : "before" : undefined}
-              onDragOver={event => {
-                if (!canReorder || !dragging.current || dragging.current === p || !!dragging.current.starred !== !!p.starred) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = "move";
-                const rect = event.currentTarget.getBoundingClientRect();
-                const after = event.clientY > rect.top + rect.height / 2;
-                const key = sourceKey(p);
-                setDropTarget(current => current?.key === key && current.after === after ? current : { key, after });
-              }}
-              onDragLeave={event => {
-                if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropTarget(null);
-              }}
-              onDrop={event => {
-                event.preventDefault();
-                const item = dragging.current;
-                const rect = event.currentTarget.getBoundingClientRect();
-                dragging.current = null;
-                setDropTarget(null);
-                if (canReorder && item && sourceKey(item) !== sourceKey(p) && !!item.starred === !!p.starred) {
-                  void movePlaylist(item, p, event.clientY > rect.top + rect.height / 2);
-                }
-              }}
             >
-              {sort === "added" && <button type="button" className="icon-button source-grip" draggable={canReorder}
+              {sort === "added" && <button type="button" className="icon-button source-grip"
                 disabled={!canReorder} title={t("调整顺序")} aria-label={t("调整 {p0} 的顺序", { p0: p.title })}
-                onDragStart={event => {
-                  dragging.current = p;
-                  event.dataTransfer.effectAllowed = "move";
-                  event.dataTransfer.setData("text/plain", sourceKey(p));
+                onPointerDown={event => {
+                  if (!canReorder || event.button !== 0 || !event.isPrimary || dragging.current) return;
+                  const handle = event.currentTarget;
+                  handle.setPointerCapture(event.pointerId);
+                  dragging.current = { entry: p, handle, pointerId: event.pointerId };
                 }}
-                onDragEnd={() => { dragging.current = null; setDropTarget(null); }}
+                onPointerMove={moveDrag} onPointerUp={finishDrag}
+                onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}
                 onKeyDown={event => {
-                  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                  if (event.key === "Escape" && dragging.current) {
+                    event.preventDefault();
+                    stopDrag();
+                    return;
+                  }
+                  if (dragging.current || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
                   event.preventDefault();
                   const after = event.key === "ArrowDown";
                   const target = filtered[index + (after ? 1 : -1)];
@@ -216,12 +239,7 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
                 label={p.title}
               />
               <div className="playlist-details">
-                <h3>
-                  {p.title}
-                  {p.enabled && (
-                    <span className="enabled-badge">{t("已启用")}</span>
-                  )}
-                </h3>
+                <h3>{p.title}</h3>
                 <div className="row-meta">
                   <PlatformTag id={p.platform} />
                   <span>{sourceKindLabel(p.sourceKind)}</span>
@@ -243,7 +261,7 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
               </div>
               <div className="row-actions">
                 <button
-                  className="button compact secondary"
+                  className={`button compact ${p.enabled ? "primary" : "secondary"}`}
                   disabled={!!busy || p.enabled && enabledSources.length === 1}
                   aria-pressed={p.enabled}
                   title={p.enabled && enabledSources.length > 1 ? t("取消启用") : undefined}
@@ -253,7 +271,7 @@ export function LibraryView({ state, busy, startup, query, setQuery, filter, set
                   }
                 >
                   {p.enabled && <Icon name="check" size={15} />}
-                  {p.enabled ? t("使用中") : t("启用")}
+                  {p.enabled ? t("启用中") : t("启用")}
                 </button>
                 <button type="button" className="icon-button source-star" aria-pressed={!!p.starred}
                   title={t(p.starred ? "取消收藏歌单" : "收藏歌单")}
