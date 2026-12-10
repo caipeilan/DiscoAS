@@ -285,7 +285,7 @@ impl LibraryRepository {
     /// Validate the complete selection before committing one atomic settings replacement.
     pub fn remove_sources(&self, sources: &[SourceIdentity]) -> Result<(), String> {
         if sources.iter().any(|id| super::platform_account::managed_recommendation(id).is_some()) {
-            return Err("请在登录页移除推荐歌单".into());
+            return Err("请通过账号命令移除推荐歌单".into());
         }
         self.remove_entries(sources)
     }

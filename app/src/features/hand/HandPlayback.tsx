@@ -13,7 +13,8 @@ export function HandPlayback({ element, media, showNext, open, side, folding, st
 }) {
   const { state, pending, error, control, masked, like, likePending, toggleLike } = media;
   const action = mediaToggleAction(state), label = t(state.playing ? "暂停播放" : "继续播放");
-  const liked = !masked && like?.trackRevision === state.trackRevision && !!like?.liked;
+  const showLike = !masked && like?.supported && like.signedIn && like.trackRevision === state.trackRevision;
+  const liked = showLike && !!like.liked;
   const likeLabel = t(liked ? "取消喜欢" : "喜欢");
   return <div ref={element} className="hand-playback" data-hand-hit={open || undefined}
     data-open={open || undefined} data-side={side} data-folding={folding || undefined}
@@ -25,8 +26,8 @@ export function HandPlayback({ element, media, showNext, open, side, folding, st
       <strong>{masked ? "???" : state.title || t("暂无播放")}</strong>
       <span role={!masked && error ? "alert" : undefined}>{masked ? "???" : error || state.artist || t("等待播放器媒体信息")}</span>
     </div>
-    {like?.supported && <button type="button" className="hand-playback-like" aria-label={likeLabel} title={likeLabel}
-      aria-pressed={liked} disabled={masked || likePending || !like.canLike || like.trackRevision !== state.trackRevision}
+    {showLike && <button type="button" className="hand-playback-like" aria-label={likeLabel} title={likeLabel}
+      aria-pressed={liked} disabled={likePending || !like.canLike}
       onClick={() => { void toggleLike?.(); }}><Icon name="heart" size={18} /></button>}
     <button type="button" className="hand-playback-toggle" aria-label={label} title={label}
       disabled={pending || !canControlMedia(state, action)} onClick={() => { void control(action); }}>

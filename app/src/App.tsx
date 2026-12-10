@@ -28,6 +28,7 @@ import { useConsole } from "./features/console/useConsole";
 import "./App.css";
 
 const ConsoleView = lazy(() => import("./features/console/ConsoleView"));
+const showLogin = false;
 
 /** Composes feature controllers and page views; desktop/feature logic lives in their modules. */
 export default function App() {
@@ -117,6 +118,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", key);
   }, [library.importing, library.remove, library.editing, busy]);
   const navigate = async (next: Page) => {
+    if (next === "login" && !showLogin) throw new Error(t("页面暂未开放"));
     setPage(next);
     if (next === "settings" && guideStep === 9) {
       setSettingsCategory("discovery");
@@ -181,7 +183,7 @@ export default function App() {
   const body = (
     <div className="app-shell">
       <div className="app-workspace">
-      <Sidebar page={page} playlistCount={state.sources.length} navigate={navigate} version={state.version}
+      <Sidebar page={page} playlistCount={state.sources.length} navigate={navigate} version={state.version} showLogin={showLogin}
         settingsCategory={settingsCategory} selectSettingsCategory={setSettingsCategory} />
       <main
         ref={content}
@@ -219,7 +221,7 @@ export default function App() {
             openDataFolder={settings.openDataFolder} openLogFolder={settings.openLogFolder} restartOnboarding={() => { void restartOnboarding(); }} />
         )}
         {page === "history" && <HistoryView />}
-        {page === "login" && <LoginView notice={notice} applyLibraryPatch={app.applyLibraryPatch} />}
+        {showLogin && page === "login" && <LoginView notice={notice} applyLibraryPatch={app.applyLibraryPatch} />}
         {page === "console" && <Suspense fallback={<p>{t("正在打开控制台…")}</p>}><ConsoleView controller={consoleController} /></Suspense>}
         {page === "about" && <About version={state.version} />}
         </div>

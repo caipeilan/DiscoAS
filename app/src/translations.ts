@@ -1,6 +1,7 @@
 // Source Chinese is the stable message key. Each pair is Traditional Chinese and English.
 export const translations: Record<string, [string, string]> = {
   "登录": ["登入", "Sign in"],
+  "页面暂未开放": ["頁面暫未開放", "This page is temporarily unavailable"],
   "已登录": ["已登入", "Signed in"],
   "未登录": ["未登入", "Signed out"],
   "退出登录": ["登出", "Sign out"],
@@ -15,7 +16,7 @@ export const translations: Record<string, [string, string]> = {
   "私人漫游": ["私人漫遊", "Personal FM"],
   "添加每日推荐至歌单": ["新增每日推薦至歌單", "Add Daily Recommendations"],
   "添加私人漫游至歌单": ["新增私人漫遊至歌單", "Add Personal FM"],
-  "请在登录页移除推荐歌单": ["請在登入頁移除推薦歌單", "Remove recommendation playlists in Sign in"],
+  "请通过账号命令移除推荐歌单": ["請透過帳號指令移除推薦歌單", "Use the account command to remove recommendation playlists"],
   "切换歌单": ["切換歌單", "Switch playlists"],
   "暂无歌单": ["暫無歌單", "No playlists"],
   "喜欢": ["喜歡", "Like"],

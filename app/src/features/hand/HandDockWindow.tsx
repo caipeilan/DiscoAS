@@ -23,7 +23,7 @@ export function HandDockWindow() {
   const positionedSkin = useRef<typeof skin>(undefined);
   const [hidden, setHidden] = useState(true);
   const auto = useAutoHandControl();
-  const media = useMediaSession(!hidden && auto.ready, auto.state);
+  const media = useMediaSession(!hidden && auto.ready, auto.state, !!snapshot?.expanded);
   const [moving, setMoving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);

@@ -156,6 +156,7 @@ impl PlaybackLikes {
 #[serde(rename_all = "camelCase")]
 pub struct LikeStatus {
     supported: bool,
+    signed_in: bool,
     can_like: bool,
     liked: Option<bool>,
     track_revision: u64,
@@ -177,11 +178,12 @@ pub async fn playback_like_status(app: tauri::AppHandle) -> Result<LikeStatus, S
     let provider = active_provider(&app, &media);
     let mut status = LikeStatus {
         supported: provider.is_some(),
+        signed_in: false,
         can_like: false,
         liked: None,
         track_revision: media.track_revision,
     };
-    let Some((provider, track)) = provider.zip(likes.current(&media)) else {
+    let Some(provider) = provider else {
         return Ok(status);
     };
     if app.state::<AutoHandService>().state().busy {
@@ -197,11 +199,18 @@ pub async fn playback_like_status(app: tauri::AppHandle) -> Result<LikeStatus, S
     let Some(cli) = provider.cli() else {
         return Ok(status);
     };
+    if cli.require_account(&account).await.is_err() {
+        return Ok(status);
+    }
+    status.signed_in = true;
+    let Some(track) = likes.current(&media) else {
+        return Ok(status);
+    };
     status.can_like = true;
-    let key = (provider.platform.to_owned(), account.clone());
+    let key = (provider.platform.to_owned(), account);
     if let Some(liked) = likes.known_like(&key, &track.args.song_id) {
         status.liked = Some(liked);
-    } else if let Ok(ids) = cli.favorites(&account).await {
+    } else if let Ok(ids) = cli.favorites().await {
         status.liked = Some(ids.contains(&track.args.song_id));
         likes
             .favorites

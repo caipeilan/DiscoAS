@@ -176,7 +176,7 @@ export function useLibrary(app: AppStateController, notice: Notice) {
   const removeSelected = () => {
     if (busy) return;
     const entries = state.sources.filter((entry) => selected.has(sourceKey(entry)));
-    if (entries.some(entry => entry.managedRecommendation)) { notice(t("请在登录页移除推荐歌单"), true); return; }
+    if (entries.some(entry => entry.managedRecommendation)) { notice(t("请通过账号命令移除推荐歌单"), true); return; }
     if (entries.length) setRemove(entries);
   };
   const saveRemark = async (remark: string) => {

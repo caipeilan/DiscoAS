@@ -18,7 +18,7 @@ export const getMediaSession = () => call<MediaSessionState>("get_media_session"
 export const refreshMediaSession = () => call<MediaSessionState>("refresh_media_session");
 export const watchMediaSession = (enabled: boolean) => call<void>("watch_media_session", { enabled });
 export const controlMediaSession = (sessionId: string, action: MediaAction) => call<void>("control_media_session", { sessionId, action });
-export interface PlaybackLike { supported: boolean; canLike: boolean; liked: boolean | null; trackRevision: number }
+export interface PlaybackLike { supported: boolean; signedIn: boolean; canLike: boolean; liked: boolean | null; trackRevision: number }
 export const getPlaybackLike = () => call<PlaybackLike>("playback_like_status");
 export const setPlaybackLike = (trackRevision: number, liked: boolean) => call<void>("set_playback_like", { trackRevision, liked });
 export const listAccounts = () => call<PlatformAccount[]>("account_list");

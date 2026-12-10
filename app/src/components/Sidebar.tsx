@@ -6,11 +6,12 @@ import { settingsCategories, type SettingsCategory } from "../features/settings/
 
 export type Page = "library" | "history" | "login" | "settings" | "console" | "about";
 
-export function Sidebar({ page, playlistCount, navigate, version, settingsCategory, selectSettingsCategory }: {
+export function Sidebar({ page, playlistCount, navigate, version, showLogin, settingsCategory, selectSettingsCategory }: {
   page: Page;
   playlistCount: number;
   navigate: (page: Page) => Promise<void>;
   version: string;
+  showLogin: boolean;
   settingsCategory: SettingsCategory;
   selectSettingsCategory: (category: SettingsCategory) => void;
 }) {
@@ -33,7 +34,7 @@ export function Sidebar({ page, playlistCount, navigate, version, settingsCatego
             ["console", t("控制台")],
             ["about", t("关于")],
           ] as const
-        ).map(([id, label]) => (
+        ).filter(([id]) => showLogin || id !== "login").map(([id, label]) => (
           <div key={id} className="nav-group">
           <button
             className={page === id ? id === "settings" ? "nav-item section-open" : "nav-item selected" : "nav-item"}

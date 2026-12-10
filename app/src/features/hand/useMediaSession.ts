@@ -15,13 +15,14 @@ export interface MediaController {
   toggleLike?: () => Promise<void>;
 }
 
-export function useMediaSession(visible: boolean, lock: AutoHandState = idleAutoHandState): MediaController {
+export function useMediaSession(visible: boolean, lock: AutoHandState = idleAutoHandState, expanded = visible): MediaController {
   const [state, setState] = useState(emptyMediaSession);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [like, setLike] = useState<PlaybackLike>();
   const [likePending, setLikePending] = useState(false);
   const likeInFlight = useRef(false);
+  const recheckLike = useRef<(() => void) | null>(null);
   const [watching, setWatching] = useState(false);
   const inFlight = useRef(false);
   const [revealedToken, setRevealedToken] = useState<number | null>(null);
@@ -72,30 +73,56 @@ export function useMediaSession(visible: boolean, lock: AutoHandState = idleAuto
     finally { inFlight.current = false; setPending(false); }
   }, [state.sessionId]);
   const masked = lock.busy || revealedToken !== lock.token;
-  useEffect(() => {
-    if (!desktop || !visible || masked) return;
+  useLayoutEffect(() => {
+    setLike(undefined);
+    if (!desktop || !visible || !expanded || masked) return;
     let active = true, version = 0;
     const read = async () => {
+      if (!active) return;
       const request = ++version;
       try {
         const result = await getPlaybackLike();
-        if (active && request === version) setLike(previous => result.liked === null && result.canLike &&
+        if (active && request === version) setLike(previous => result.signedIn && result.liked === null && result.canLike &&
           previous?.trackRevision === result.trackRevision && previous.liked !== null ? { ...result, liked: previous.liked } : result);
-      } catch (error) { if (active && request === version) setError(errorText(error)); }
+      } catch (error) {
+        if (active && request === version) {
+          setLike(undefined);
+          setError(errorText(error));
+        }
+      }
     };
-    const events = [onDesktopEvent("account-changed", read), onDesktopEvent("playback-like-changed", read), onDesktopEvent("library-changed", read)];
+    const invalidate = () => {
+      if (!active) return;
+      setLike(undefined);
+      void read();
+    };
+    recheckLike.current = invalidate;
+    const events = [
+      onDesktopEvent("account-changed", invalidate),
+      onDesktopEvent("playback-like-changed", read),
+      onDesktopEvent("library-changed", change => {
+        if (change?.discoveryInvalidated !== false) invalidate();
+      }),
+    ];
     void read();
-    return () => { active = false; events.forEach(event => { void event.then(stop => stop()).catch(() => {}); }); };
-  }, [visible, masked, state.trackRevision, state.platform]);
+    return () => {
+      active = false;
+      recheckLike.current = null;
+      events.forEach(event => { void event.then(stop => stop()).catch(() => {}); });
+    };
+  }, [visible, expanded, masked, state.trackRevision, state.platform]);
   const toggleLike = useCallback(async () => {
-    if (likeInFlight.current || masked || !like?.canLike || like.trackRevision !== state.trackRevision) return;
+    if (likeInFlight.current || masked || !like?.signedIn || !like.canLike || like.trackRevision !== state.trackRevision) return;
     likeInFlight.current = true;
     setLikePending(true); setError("");
     const liked = !like.liked;
     try {
       await setPlaybackLike(like.trackRevision, liked);
-      setLike(previous => previous?.trackRevision === like.trackRevision ? { ...previous, liked } : previous);
-    } catch (error) { setError(errorText(error)); }
+      setLike(previous => previous === like ? { ...previous, liked } : previous);
+    } catch (error) {
+      setError(errorText(error));
+      recheckLike.current?.();
+    }
     finally { likeInFlight.current = false; setLikePending(false); }
   }, [like, masked, state.trackRevision]);
   return useMemo(() => ({ state, pending, error, control, masked, like, likePending, toggleLike }),

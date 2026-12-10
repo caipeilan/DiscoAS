@@ -17,7 +17,7 @@ npm install -g @music163/ncm-cli
 ncm-cli configure
 ```
 
-在 DiscoAS 的「登录」页点击「扫码登录」，用网易云音乐 App 扫描 CLI 窗口显示的二维码。登录页随后显示账号和推荐歌单操作。手动更新推荐歌单会重新取得当前推荐，开启启动更新时会刷新已启用的来源。播放器仍使用 DiscoAS 已有的客户端播放流程。
+当前账号通过控制台管理。执行 `account login NeteaseCloudMusic` 打开 CLI 的二维码窗口，用网易云音乐 App 扫码，再用 `account list` 查询登录状态及推荐歌单。手动更新推荐歌单会重新取得当前推荐，开启启动更新时会刷新已启用的来源。播放器沿用桌面客户端播放流程。
 
 ## 目录
 

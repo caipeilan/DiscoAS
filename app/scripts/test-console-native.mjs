@@ -148,6 +148,8 @@ try {
     ["window.navigate", { page: "settings", category: "general" }], ["window.navigate", { page: "console" }], ["console.output", { format: "json" }], ["console.output", { format: "text" }],
     ["console.history", {}], ["api.info", {}],
   ]) await call(method, params);
+  const hiddenLogin = await fail("window.navigate", { page: "login" }, "UI_OPERATION_FAILED");
+  assert.match(hiddenLogin.message, /暂未开放|暫未開放|temporarily unavailable/);
   const follow = await call("log.follow", { lines: 0 }); await call("event.unwatch", { subscriptionId: follow.subscriptionId });
   await fail("onboarding.next", { expectedStep: 99 });
   await call("clear");

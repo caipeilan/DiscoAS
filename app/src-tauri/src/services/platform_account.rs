@@ -170,14 +170,23 @@ impl Cli {
         if signed_out(&status) {
             return Ok(None);
         }
-        if let Some(profile) = decode_json(&status.stdout).as_ref().and_then(parse_profile) {
-            return Ok(Some(profile));
+        if status.status.success() {
+            if let Some(profile) = decode_json(&status.stdout)
+                .filter(|value| !failed_response(value))
+                .as_ref()
+                .and_then(parse_profile)
+            {
+                return Ok(Some(profile));
+            }
         }
         let value = self
             .output(&["user", "info", "--userInput", "读取账号信息"])
             .await?;
         if signed_out(&value) {
             return Ok(None);
+        }
+        if !value.status.success() {
+            return Err(cli_error(&value));
         }
         let profile = decode_json(&value.stdout)
             .filter(|value| !failed_response(value))
@@ -248,11 +257,7 @@ impl Cli {
             "song_ids":rows.iter().map(|row| &row["id"]).collect::<Vec<_>>(),"tracks_info":rows}))
     }
 
-    pub async fn favorites(
-        &self,
-        account: &str,
-    ) -> Result<std::collections::HashSet<String>, String> {
-        self.require_account(account).await?;
+    pub async fn favorites(&self) -> Result<std::collections::HashSet<String>, String> {
         let mut value = self
             .json(&["user", "favorite", "--userInput", "读取喜欢的音乐"])
             .await?;
@@ -376,6 +381,15 @@ fn has_message(out: &Output, messages: &[&str]) -> bool {
     })
 }
 
+fn signed_out_response(value: &Value) -> bool {
+    ["loggedIn", "isLoggedIn", "logged_in"]
+        .iter()
+        .any(|key| value[*key].as_bool() == Some(false))
+        || ["data", "result"]
+            .iter()
+            .any(|key| value.get(*key).is_some_and(signed_out_response))
+}
+
 fn signed_out(out: &Output) -> bool {
     has_message(
         out,
@@ -386,11 +400,7 @@ fn signed_out(out: &Output) -> bool {
             "未授权",
             "not logged in",
         ],
-    ) || decode_json(&out.stdout).is_some_and(|value| {
-        ["loggedIn", "isLoggedIn", "logged_in"]
-            .iter()
-            .any(|key| value[*key].as_bool() == Some(false))
-    })
+    ) || decode_json(&out.stdout).as_ref().is_some_and(signed_out_response)
 }
 
 fn needs_setup(out: &Output) -> bool {

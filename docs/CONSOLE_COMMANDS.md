@@ -264,7 +264,7 @@ event unwatch watch-1
 | `window main maximize` | `window.main.maximize` | — | 最大化主窗口；操作结果对象；失败返回 error | — |
 | `window main restore` | `window.main.restore` | — | 恢复主窗口；操作结果对象；失败返回 error | — |
 | `window state [window]` | `window.state` | `window`: string | 读取窗口显示、大小、位置与最大化状态；操作结果对象；失败返回 error | — |
-| `window navigate <page> [category]` | `window.navigate` | `page`*: string；`category`: string | 切换主界面页面与设置分类；操作结果对象；失败返回 error | — |
+| `window navigate <page> [category]` | `window.navigate` | `page`*: string；`category`: string | 切换主界面页面与设置分类（登录页暂未开放）；操作结果对象；失败返回 error | — |
 | `window dock get` | `window.dock.get` | — | 查看当前 Logo 浮窗位置与坐标信息；操作结果对象；失败返回 error | — |
 | `window dock set <point>` | `window.dock.set` | `point`*: object | 调整并保存浮窗位置，坐标使用当前画布范围；操作结果对象；失败返回 error | — |
 | `tray show` | `tray.show` | — | 显示应用托盘菜单；操作结果对象；失败返回 error | — |
@@ -336,7 +336,7 @@ event unwatch watch-1
 | `media state` | `media.state` | — | 读取 Windows 媒体会话信息；{sessionId,platform,title,artist,trackRevision,playing,canPlay,canPause,canNext} | — |
 | `playback resume` | `playback.resume` | — | 继续当前 Windows 媒体会话的播放；{accepted} | — |
 | `playback next` | `playback.next` | — | 跳至当前 Windows 媒体会话的下一曲；{accepted} | — |
-| `playback like status` | `playback.like.status` | — | 读取当前曲目的喜欢状态与操作能力；{supported,canLike,liked,trackRevision} | — |
+| `playback like status` | `playback.like.status` | — | 读取当前曲目的喜欢状态与操作能力；{supported,signedIn,canLike,liked,trackRevision} | — |
 | `playback like set <trackRevision> <liked>` | `playback.like.set` | `trackRevision`*: integer；`liked`*: boolean | 为已确认的当前曲目设置或取消喜欢；{liked} | — |
 
 ### 平台登录与推荐

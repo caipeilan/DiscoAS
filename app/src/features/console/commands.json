@@ -2286,7 +2286,7 @@
   {
     "name": "window navigate",
     "method": "window.navigate",
-    "description": "切换主界面页面与设置分类",
+    "description": "切换主界面页面与设置分类（登录页暂未开放）",
     "usage": "window navigate <page> [category]",
     "group": "窗口、客户端与播放连接",
     "positionals": [
@@ -3135,7 +3135,7 @@
     "async": false,
     "options": [],
     "parameters": [],
-    "result": "{supported,canLike,liked,trackRevision}"
+    "result": "{supported,signedIn,canLike,liked,trackRevision}"
   },
   {
     "name": "playback like set",

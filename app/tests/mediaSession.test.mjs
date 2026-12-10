@@ -31,8 +31,8 @@ test("lightweight playback updates retain artwork only within the same session",
 });
 
 async function hookHarness() {
-  const values = [], effects = [], events = new Map(), refreshes = [], watches = [];
-  let cursor = 0, lock = { token: 0, busy: false }, visible = true;
+  const values = [], effects = [], events = new Map(), refreshes = [], watches = [], likeReads = [], likeWrites = [];
+  let cursor = 0, lock = { token: 0, busy: false }, visible = true, expanded = true;
   const effect = (run, deps) => {
     const index = cursor++, old = values[index];
     if (!old || deps.some((value, i) => value !== old.deps[i])) {
@@ -49,10 +49,15 @@ async function hookHarness() {
     useCallback: callback => { cursor++; return callback; }, useMemo: factory => { cursor++; return factory(); },
   };
   const bridge = { desktop: true,
-    onDesktopEvent: async (name, callback) => { events.set(name, callback); return () => events.delete(name); },
+    onDesktopEvent: async (name, callback) => {
+      events.set(name, callback);
+      return () => { if (events.get(name) === callback) events.delete(name); };
+    },
     watchMediaSession: async enabled => watches.push(enabled), getMediaSession: async () => emptyMediaSession,
     refreshMediaSession: () => new Promise((resolve, reject) => refreshes.push({ resolve, reject })),
     controlMediaSession: async () => ({ ...emptyMediaSession, revision: 10, sessionId: "player", playing: false }),
+    getPlaybackLike: () => new Promise((resolve, reject) => likeReads.push({ resolve, reject })),
+    setPlaybackLike: async (...args) => { likeWrites.push(args); },
   };
   globalThis.__mediaHookTest = { react, bridge, i18n: { errorText: String },
     model: { emptyMediaSession, mergeMediaSession }, lock: { idleAutoHandState: { token: 0, busy: false } } };
@@ -63,9 +68,10 @@ async function hookHarness() {
     assert.ok(key, path); return `const {${names}} = globalThis.__mediaHookTest.${key};`;
   });
   const { useMediaSession } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}#${Math.random()}`);
-  return { refreshes, watches, events,
-    render(nextLock = lock, nextVisible = visible) { lock = nextLock; visible = nextVisible; cursor = 0;
-      const controller = useMediaSession(visible, lock); effects.splice(0).forEach(run => run()); return controller; },
+  return { refreshes, watches, events, likeReads, likeWrites,
+    render(nextLock = lock, nextVisible = visible, nextExpanded = expanded) {
+      lock = nextLock; visible = nextVisible; expanded = nextExpanded; cursor = 0;
+      const controller = useMediaSession(visible, lock, expanded); effects.splice(0).forEach(run => run()); return controller; },
     cleanup() { values.forEach(value => value?.cleanup?.()); delete globalThis.__mediaHookTest; },
   };
 }
@@ -117,7 +123,39 @@ test("transport completion cannot overtake an artwork event or reveal locked inf
   } finally { h.cleanup(); await flush(); }
 });
 
-test("the locked playback row uses the configured mystery art and keeps the transport controls independent of AUTO", async () => {
+test("account changes and reopening the dock invalidate old like status replies", async () => {
+  const h = await hookHarness();
+  const signedIn = { supported: true, signedIn: true, canLike: true, liked: false, trackRevision: 1 };
+  const signedOut = { ...signedIn, signedIn: false, canLike: false, liked: null };
+  try {
+    h.render(); await flush(); h.render();
+    h.refreshes[0].resolve({ ...emptyMediaSession, sessionId: "player", platform: "NeteaseCloudMusic", revision: 1, trackRevision: 1 });
+    await flush(); h.render();
+    h.likeReads[0].resolve(signedIn); await flush();
+    assert.equal(h.render().like?.signedIn, true);
+
+    h.events.get("playback-like-changed")();
+    h.events.get("account-changed")("NeteaseCloudMusic");
+    assert.equal(h.render().like, undefined);
+    h.likeReads[2].resolve(signedOut);
+    h.likeReads[1].resolve(signedIn);
+    await flush();
+    const guest = h.render();
+    assert.equal(guest.like?.signedIn, false);
+    await guest.toggleLike();
+    assert.equal(h.likeWrites.length, 0);
+
+    h.render(undefined, true, false);
+    assert.equal(h.likeReads.length, 3);
+    assert.equal(h.render().like, undefined);
+    h.render(undefined, true, true);
+    assert.equal(h.likeReads.length, 4);
+    h.likeReads[3].resolve(signedIn); await flush();
+    assert.equal(h.render().like?.signedIn, true);
+  } finally { h.cleanup(); await flush(); }
+});
+
+test("the playback row hides the heart for guests and preserves the mystery art and transport controls", async () => {
   const h = (type, props, ...children) => ({ type, props: { ...props, children: children.flat() } });
   const stubs = { "../../assets": { defaultMysteryCover: "default-cover" }, "../../components/Cover": { Cover: "cover" },
     "../../Icon": { Icon: "icon" }, "../../i18n": { t: value => value }, "./mediaSession": { canControlMedia, mediaToggleAction } };
@@ -129,14 +167,21 @@ test("the locked playback row uses the configured mystery art and keeps the tran
       assert.ok(stubs[path], path); return `const {${names}} = globalThis.__mediaViewTest.stubs[${JSON.stringify(path)}];`;
     });
     const { HandPlayback } = await import(`data:text/javascript;base64,${Buffer.from('const {h}=globalThis.__mediaViewTest;\n'+compiled).toString("base64")}`);
-    const render = showNext => HandPlayback({ element: { current: null }, open: true, side: "below", folding: false, style: {}, finishFold() {}, showNext, mysteryCover: "custom-cover",
-      media: { state: { ...emptyMediaSession, sessionId: "player", title: "unexpected-track", artist: "unexpected-artist", canPlay: true, canNext: true }, pending: false, error: "", masked: true, control: async () => {} } });
+    const render = (showNext, overrides = {}) => HandPlayback({ element: { current: null }, open: true, side: "below", folding: false, style: {}, finishFold() {}, showNext, mysteryCover: "custom-cover",
+      media: { state: { ...emptyMediaSession, sessionId: "player", title: "unexpected-track", artist: "unexpected-artist", canPlay: true, canNext: true }, pending: false, error: "", masked: true, control: async () => {}, ...overrides } });
     const row = render(false), walk = node => typeof node === "object" && node ? [node, ...(node.props?.children ?? []).flatMap(walk)] : [];
     assert.equal(JSON.stringify(row).includes("unexpected"), false);
     assert.equal(walk(row).find(node => node.type === "cover").props.url, "custom-cover");
     const buttons = walk(row).filter(node => node.type === "button");
     assert.equal(buttons.length, 1); assert.equal(buttons[0].props.disabled, false); assert.equal(buttons[0].props["aria-label"], "继续播放");
     assert.equal(walk(render(true)).filter(node => node.type === "button").length, 2);
+    const signedIn = { supported: true, signedIn: true, canLike: true, liked: true, trackRevision: 0 };
+    const heart = (like, masked = false) => walk(render(true, { like, masked })).find(node => node.props?.className === "hand-playback-like");
+    assert.equal(heart({ ...signedIn, signedIn: false }), undefined);
+    assert.equal(heart({ ...signedIn, trackRevision: 1 }), undefined);
+    assert.equal(heart(signedIn, true), undefined);
+    assert.equal(heart({ ...signedIn, canLike: false }).props.disabled, true);
+    assert.equal(heart(signedIn).props["aria-label"], "取消喜欢");
   } finally { delete globalThis.__mediaViewTest; }
 });
 
