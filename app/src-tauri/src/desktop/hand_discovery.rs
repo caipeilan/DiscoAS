@@ -229,21 +229,29 @@ pub async fn replace_hand_discovery_card(
     args: PlaySongArgs,
     batch_epoch: u64,
 ) -> Result<(), String> {
+    use super::diagnostics::{replacement_preparation_failed, replacement_rejected};
+    const CONTEXT: &str = "mini_replace";
     let cache = cache(&app);
-    let service = service(&app)?;
+    let service = service(&app)
+        .map_err(|error| replacement_rejected(&app, CONTEXT, "select", error))?;
     let ticket = {
         let guard = cache.operation.lock().await;
-        allowed(&app)?;
+        allowed(&app).map_err(|error| replacement_rejected(&app, CONTEXT, "select", error))?;
         service
             .replacement_ticket_in_operation(&args, batch_epoch, &guard)
-            .await?
+            .await
+            .map_err(|error| replacement_rejected(&app, CONTEXT, "select", error))?
     };
-    let prepared = service.prepare_replacement(ticket).await?;
+    let prepared = service
+        .prepare_replacement_with_diagnostics(ticket)
+        .await
+        .map_err(|error| replacement_preparation_failed(&app, CONTEXT, error))?;
     let guard = cache.operation.lock().await;
-    allowed(&app)?;
+    allowed(&app).map_err(|error| replacement_rejected(&app, CONTEXT, "commit", error))?;
     service
         .commit_replacement_in_operation(prepared, &guard)
-        .await?;
+        .await
+        .map_err(|error| replacement_rejected(&app, CONTEXT, "commit", error))?;
     super::hand::refresh(&app).await?;
     Ok(())
 }

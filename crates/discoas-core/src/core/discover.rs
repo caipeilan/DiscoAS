@@ -11,7 +11,13 @@ use crate::{
 };
 use rand::seq::SliceRandom;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fmt::Display,
+    future::Future,
+    sync::Arc,
+};
+use tokio::time::Instant;
 
 pub const MAX_SONGS_PER_BATCH: usize = 15;
 
@@ -270,33 +276,139 @@ async fn load_batch(
     .await
 }
 
+pub(crate) struct PreparedCards {
+    pub songs: Vec<SongCardDto>,
+    pub complete: bool,
+}
+
+const MAX_REFILL_ROUNDS: usize = 2;
+
 pub(crate) async fn load_pool_batch(
     pool: &super::source_snapshot::SourcePool,
     setting: &MusicSetting,
     cache: &Cache,
     excluded_song_ids: &HashSet<String>,
     weights: &HashMap<String, f64>,
-) -> AppResult<Vec<SongCardDto>> {
-    let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
-    let selected = select_batch_weighted(
-        pool.playlist(), setting.normal_song_count as usize, setting.mystery_songs_enabled,
-        setting.mystery_song_count as usize, excluded_song_ids, weights,
-    )?;
+    deadline: Instant,
+    existing: Option<Vec<SongCardDto>>,
+) -> AppResult<PreparedCards> {
+    let slots = match existing {
+        Some(slots) => slots,
+        None => {
+            select_batch_weighted(
+                pool.playlist(),
+                setting.normal_song_count as usize,
+                setting.mystery_songs_enabled,
+                setting.mystery_song_count as usize,
+                excluded_song_ids,
+                weights,
+            )?
+            .songs
+        }
+    };
     let loader = platforms::detail_loader_for(&pool.playlist().platform)?;
-    for (index, mut song) in selected.songs.into_iter().enumerate() {
-        groups.entry(pool.assign_source(&mut song)).or_default().push((index, song));
+    fill_pool_slots(
+        pool,
+        setting,
+        cache,
+        excluded_song_ids,
+        weights,
+        deadline,
+        slots,
+        loader.as_ref(),
+    )
+    .await
+}
+
+async fn fill_pool_slots(
+    pool: &super::source_snapshot::SourcePool,
+    setting: &MusicSetting,
+    cache: &Cache,
+    excluded_song_ids: &HashSet<String>,
+    weights: &HashMap<String, f64>,
+    deadline: Instant,
+    mut slots: Vec<SongCardDto>,
+    loader: &dyn SongDetailLoader,
+) -> AppResult<PreparedCards> {
+    let desired = slots.len();
+    let mut attempted = excluded_song_ids.clone();
+    attempted.extend(slots.iter().map(|song| song.song_id.clone()));
+    let mut pending: Vec<_> = slots
+        .iter()
+        .enumerate()
+        .filter_map(|(index, song)| (!song.details_ready()).then_some(index))
+        .collect();
+
+    for round in 0..=MAX_REFILL_ROUNDS {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for index in pending {
+            let mut song = slots[index].clone();
+            let source = pool.assign_source(&mut song);
+            song.cover_data_uri = None;
+            song.cover_error = None;
+            groups.entry(source).or_default().push((index, song));
+        }
+        let mut blocked = false;
+        for (source_index, group) in groups {
+            let source = &pool.sources[source_index];
+            let (indices, songs): (Vec<_>, Vec<_>) = group.into_iter().unzip();
+            let loaded = load_selected_cards(
+                songs,
+                &source.raw,
+                &source.fingerprint,
+                setting,
+                loader,
+                Some(cache),
+                Some(deadline),
+            )
+            .await;
+            for (index, song) in indices.into_iter().zip(loaded.songs) {
+                slots[index] = song;
+            }
+            if loaded.blocked || Instant::now() >= deadline {
+                blocked = true;
+                break;
+            }
+        }
+        if blocked || round == MAX_REFILL_ROUNDS {
+            break;
+        }
+        let holes: Vec<_> = slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, song)| (!song.details_ready()).then_some(index))
+            .collect();
+        if holes.is_empty()
+            || !pool
+                .playlist()
+                .song_ids
+                .iter()
+                .any(|id| !id.is_empty() && !attempted.contains(id))
+        {
+            break;
+        }
+        let replacements =
+            select_batch_weighted(pool.playlist(), holes.len(), false, 0, &attempted, weights)?
+                .songs;
+        pending = Vec::with_capacity(replacements.len());
+        for (index, mut song) in holes.into_iter().zip(replacements) {
+            song.mystery_mode = slots[index].mystery_mode;
+            attempted.insert(song.song_id.clone());
+            slots[index] = song;
+            pending.push(index);
+        }
     }
-    let mut batch = Vec::new();
-    for (source_index, group) in groups {
-        let source = &pool.sources[source_index];
-        let (indices, songs): (Vec<_>, Vec<_>) = group.into_iter().unzip();
-        let cards = load_selected_cards(
-            songs, &source.raw, &source.fingerprint, setting, loader.as_ref(), Some(cache),
-        ).await;
-        batch.extend(indices.into_iter().zip(cards));
+    let error = slots.iter().find_map(|song| song.detail_error.clone());
+    slots.retain(SongCardDto::details_ready);
+    if slots.is_empty() {
+        return Err(AppError::Platform(
+            error.unwrap_or_else(|| "歌曲信息不可用，请重试".into()),
+        ));
     }
-    batch.sort_unstable_by_key(|(index, _)| *index);
-    Ok(batch.into_iter().map(|(_, song)| song).collect())
+    Ok(PreparedCards {
+        complete: slots.len() == desired,
+        songs: slots,
+    })
 }
 
 async fn load_prepared_batch(
@@ -317,7 +429,33 @@ async fn load_prepared_batch(
         excluded_song_ids,
         weights,
     )?;
-    Ok(load_selected_cards(selected.songs, source_data, snapshot, setting, loader, cache).await)
+    Ok(load_selected_cards(
+        selected.songs,
+        source_data,
+        snapshot,
+        setting,
+        loader,
+        cache,
+        None,
+    )
+    .await
+    .songs)
+}
+
+struct LoadedCards {
+    songs: Vec<SongCardDto>,
+    blocked: bool,
+}
+
+async fn until<T>(deadline: Option<Instant>, task: impl Future<Output = T>) -> Option<T> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, task).await.ok(),
+        None => Some(task.await),
+    }
+}
+
+fn detail_timeout() -> AppError {
+    AppError::Http("错误：网络连接超时".into())
 }
 
 async fn load_selected_cards(
@@ -327,23 +465,44 @@ async fn load_selected_cards(
     setting: &MusicSetting,
     loader: &dyn SongDetailLoader,
     cache: Option<&Cache>,
-) -> Vec<SongCardDto> {
+    deadline: Option<Instant>,
+) -> LoadedCards {
     if loader.supports_batch_details() {
         let mut details =
-            load_batch_canonical_details(source_data, &selected, loader, cache, snapshot)
+            load_batch_canonical_details(source_data, &selected, loader, cache, snapshot, deadline)
                 .await;
-        return selected
+        let blocked = details.values().any(|detail| {
+            detail
+                .as_ref()
+                .is_err_and(|error| error.blocks_detail_requests())
+        });
+        let songs = selected
             .into_iter()
             .map(|song| {
                 let detail = details
                     .remove(&song.song_id)
-                    .unwrap_or_else(|| Err(AppError::NotFound("歌曲详情未返回".into())));
+                    .unwrap_or_else(|| Err(Arc::new(detail_timeout())));
                 assemble_card(song, source_data, setting, detail)
             })
             .collect();
+        return LoadedCards { songs, blocked };
     }
     let mut songs = Vec::with_capacity(selected.len());
     let mut selected = selected.into_iter();
+    let mut blocked = false;
+    let load = |song: Option<SongCardDto>| async move {
+        let song = song?;
+        let detail = until(
+            deadline,
+            load_canonical_detail(source_data, &song, loader, cache, snapshot),
+        )
+        .await
+        .unwrap_or_else(|| Err(detail_timeout()));
+        let blocked = detail
+            .as_ref()
+            .is_err_and(|error| error.blocks_detail_requests());
+        Some((assemble_card(song, source_data, setting, detail), blocked))
+    };
     loop {
         let group = [
             selected.next(),
@@ -355,15 +514,16 @@ async fn load_selected_cards(
             break;
         }
         let [a, b, c, d] = group;
-        let (a, b, c, d) = tokio::join!(
-            load_card(a, source_data, setting, loader, cache, snapshot),
-            load_card(b, source_data, setting, loader, cache, snapshot),
-            load_card(c, source_data, setting, loader, cache, snapshot),
-            load_card(d, source_data, setting, loader, cache, snapshot),
-        );
-        songs.extend([a, b, c, d].into_iter().flatten());
+        let (a, b, c, d) = tokio::join!(load(a), load(b), load(c), load(d));
+        for (song, requests_blocked) in [a, b, c, d].into_iter().flatten() {
+            songs.push(song);
+            blocked |= requests_blocked;
+        }
+        if deadline.is_some_and(|deadline| blocked || Instant::now() >= deadline) {
+            break;
+        }
     }
-    songs
+    LoadedCards { songs, blocked }
 }
 
 pub async fn load_one_card_cached(
@@ -393,16 +553,20 @@ pub(crate) async fn load_snapshot_card(
     song: SongCardDto,
 ) -> AppResult<SongCardDto> {
     let loader = platforms::detail_loader_for(&song.platform)?;
-    load_card(
-        Some(song),
+    let detail = load_canonical_detail(
         &snapshot.raw,
-        setting,
+        &song,
         loader.as_ref(),
         Some(cache),
         &snapshot.fingerprint,
     )
-    .await
-    .ok_or_else(|| AppError::Platform("歌曲信息不可用".into()))
+    .await?;
+    Ok(assemble_card(
+        song,
+        &snapshot.raw,
+        setting,
+        Ok::<_, AppError>(detail),
+    ))
 }
 
 async fn load_card(
@@ -422,7 +586,7 @@ fn assemble_card(
     mut song: SongCardDto,
     source_data: &Value,
     setting: &MusicSetting,
-    detail: AppResult<platforms::SongDetail>,
+    detail: Result<platforms::SongDetail, impl Display>,
 ) -> SongCardDto {
     song.real_metadata = None;
     song.detail_error = None;
@@ -479,12 +643,10 @@ fn detail_key(song: &SongCardDto, snapshot: &str) -> String {
 
 /// Retry transient requests once. Permanent failures and throttling must not create a request storm.
 fn retryable_detail_error(error: &AppError) -> bool {
-    match error {
-        AppError::Http(message) => !["访问受限", "来源不存在", "请求过于频繁", "平台数据无效"]
-            .iter()
-            .any(|permanent| message.contains(permanent)),
-        _ => false,
-    }
+    matches!(
+        error.diagnostic_code(),
+        "timeout" | "connection_failed" | "request_failed" | "http_5xx" | "missing"
+    )
 }
 
 async fn load_detail_with_retry(
@@ -511,80 +673,97 @@ async fn load_batch_canonical_details(
     loader: &dyn SongDetailLoader,
     cache: Option<&Cache>,
     snapshot: &str,
-) -> HashMap<String, AppResult<platforms::SongDetail>> {
+    deadline: Option<Instant>,
+) -> HashMap<String, Result<platforms::SongDetail, Arc<AppError>>> {
     let mut prepared = HashMap::new();
-    let mut missing = Vec::new();
-    for song in songs {
-        let key = detail_key(song, snapshot);
-        match if let Some(cache) = cache {
-            cache.get_detail(&key).await
-        } else {
-            None
-        } {
-            Some(detail) => {
-                prepared.insert(song.song_id.clone(), Ok(detail));
-            }
-            None => missing.push((song.song_id.clone(), key)),
-        }
-    }
-    // Consistent lock ordering prevents overlapping foreground/background batches from deadlocking.
-    missing.sort_by(|a, b| a.1.cmp(&b.1));
-    let mut locks = Vec::new();
-    if let Some(cache) = cache {
-        for (_, key) in &missing {
-            locks.push(cache.detail_request_lock(key).await);
-        }
-    }
-    let mut guards = Vec::new();
-    for lock in &locks {
-        guards.push(lock.lock().await);
-    }
-    let mut pending = Vec::new();
-    for (id, key) in missing {
-        match if let Some(cache) = cache {
-            cache.get_detail(&key).await
-        } else {
-            None
-        } {
-            Some(detail) => {
-                prepared.insert(id, Ok(detail));
-            }
-            None => pending.push((id, key)),
-        }
-    }
-    if pending.is_empty() {
-        return prepared;
-    }
-    let ids: Vec<_> = pending.iter().map(|(id, _)| id.clone()).collect();
-    let _slot = if let Some(cache) = cache {
-        Some(cache.detail_slot().await)
-    } else {
-        None
-    };
-    let mut response = loader.load_batch_details(source_data, &ids).await;
-    if response.as_ref().is_err_and(retryable_detail_error) {
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        response = loader.load_batch_details(source_data, &ids).await;
-    }
-    match response {
-        Ok(mut results) => {
-            for (id, key) in pending {
-                let detail = results
-                    .remove(&id)
-                    .unwrap_or_else(|| Err(AppError::NotFound(format!("歌曲 {id} 不可读取"))));
-                if let (Some(cache), Ok(detail)) = (cache, &detail) {
-                    cache.cache_detail(key, detail.clone()).await;
+    let request = async {
+        let mut missing = Vec::new();
+        for song in songs {
+            let key = detail_key(song, snapshot);
+            match if let Some(cache) = cache {
+                cache.get_detail(&key).await
+            } else {
+                None
+            } {
+                Some(detail) => {
+                    prepared.insert(song.song_id.clone(), Ok(detail));
                 }
-                prepared.insert(id, detail);
+                None => missing.push((song.song_id.clone(), key)),
             }
         }
-        Err(error) => {
-            let message = error.to_string();
-            for (id, _) in pending {
-                prepared.insert(id, Err(AppError::Platform(message.clone())));
+        // Consistent lock ordering prevents overlapping foreground/background batches from deadlocking.
+        missing.sort_by(|a, b| a.1.cmp(&b.1));
+        let mut locks = Vec::new();
+        if let Some(cache) = cache {
+            for (_, key) in &missing {
+                locks.push(cache.detail_request_lock(key).await);
             }
         }
-    }
+        let mut guards = Vec::new();
+        for lock in &locks {
+            guards.push(lock.lock().await);
+        }
+        let mut pending = Vec::new();
+        for (id, key) in missing {
+            match if let Some(cache) = cache {
+                cache.get_detail(&key).await
+            } else {
+                None
+            } {
+                Some(detail) => {
+                    prepared.insert(id, Ok(detail));
+                }
+                None => pending.push((id, key)),
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let _slot = if let Some(cache) = cache {
+            Some(cache.detail_slot().await)
+        } else {
+            None
+        };
+        for retry in [false, true] {
+            let ids: Vec<_> = pending.iter().map(|(id, _)| id.clone()).collect();
+            match loader.load_batch_details(source_data, &ids).await {
+                Ok(mut results) => {
+                    let blocked = results.values().any(|detail| {
+                        detail
+                            .as_ref()
+                            .is_err_and(|error| error.blocks_detail_requests())
+                    });
+                    for (id, key) in std::mem::take(&mut pending) {
+                        let detail = results.remove(&id).unwrap_or_else(|| {
+                            Err(AppError::NotFound(format!("歌曲 {id} 不可读取")))
+                        });
+                        if !retry && !blocked && detail.as_ref().is_err_and(retryable_detail_error)
+                        {
+                            pending.push((id, key));
+                        } else {
+                            let cached = detail.as_ref().ok().cloned();
+                            prepared.insert(id, detail.map_err(Arc::new));
+                            if let (Some(cache), Some(detail)) = (cache, cached) {
+                                cache.cache_detail(key, detail).await;
+                            }
+                        }
+                    }
+                }
+                Err(error) if !retry && retryable_detail_error(&error) => {}
+                Err(error) => {
+                    let error = Arc::new(error);
+                    for (id, _) in pending.drain(..) {
+                        prepared.insert(id, Err(error.clone()));
+                    }
+                }
+            }
+            if pending.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    };
+    let _ = until(deadline, request).await;
     prepared
 }
 
@@ -816,6 +995,195 @@ mod tests {
         assert!(!retryable_detail_error(&AppError::Http(
             "错误：请求过于频繁".into()
         )));
+    }
+
+    enum BatchReply {
+        Ready(&'static [&'static str]),
+        RateLimited,
+        Stalled,
+    }
+
+    struct ScriptedBatch {
+        requests: std::sync::Mutex<Vec<Vec<String>>>,
+        replies: Vec<BatchReply>,
+    }
+
+    #[async_trait::async_trait]
+    impl SongDetailLoader for ScriptedBatch {
+        fn supports_batch_details(&self) -> bool {
+            true
+        }
+
+        async fn load_batch_details(
+            &self,
+            _: &Value,
+            ids: &[String],
+        ) -> AppResult<HashMap<String, AppResult<platforms::SongDetail>>> {
+            let call = {
+                let mut requests = self.requests.lock().unwrap();
+                requests.push(ids.to_vec());
+                requests.len() - 1
+            };
+            let ready = match &self.replies[call] {
+                BatchReply::Ready(ids) => ids,
+                BatchReply::RateLimited => return Err(AppError::Http("错误：请求过于频繁".into())),
+                BatchReply::Stalled => return std::future::pending().await,
+            };
+            Ok(ids
+                .iter()
+                .filter(|id| ready.contains(&id.as_str()))
+                .map(|id| {
+                    (
+                        id.clone(),
+                        Ok(platforms::SongDetail {
+                            playback_metadata: Default::default(),
+                            name: format!("Track {id}"),
+                            artist_names: vec!["Artist".into()],
+                            album_pic_url: String::new(),
+                            real_window_name: id.clone(),
+                        }),
+                    )
+                })
+                .collect())
+        }
+
+        async fn load_song_detail(
+            &self,
+            _: &Value,
+            _: &str,
+            _: bool,
+            _: &str,
+        ) -> AppResult<platforms::SongDetail> {
+            panic!("batch retries should combine the missing IDs")
+        }
+    }
+
+    async fn prepare_pool_fixture(
+        size: usize,
+        loader: &ScriptedBatch,
+        deadline: Instant,
+    ) -> PreparedCards {
+        use crate::core::source_snapshot::{SourcePool, SourceSnapshot};
+        let raw = json!({"song_ids":(1..=size).map(|id| id.to_string()).collect::<Vec<_>>()});
+        let playlist =
+            Playlist::from_json("NeteaseCloudMusic", SourceKind::Playlist, "source", &raw).unwrap();
+        let pool = SourcePool::new(vec![Arc::new(SourceSnapshot {
+            raw,
+            playlist,
+            fingerprint: "fixture".into(),
+        })]);
+        let slots = (1..=4)
+            .map(|id| SongCardDto {
+                song_id: id.to_string(),
+                platform: "NeteaseCloudMusic".into(),
+                mystery_mode: id == 4,
+                ..Default::default()
+            })
+            .collect();
+        fill_pool_slots(
+            &pool,
+            &batch_setting(),
+            &Cache::new(),
+            &HashSet::new(),
+            &HashMap::new(),
+            deadline,
+            slots,
+            loader,
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pool_retries_only_missing_ids_and_fills_their_original_slots() {
+        let loader = ScriptedBatch {
+            requests: Default::default(),
+            replies: vec![
+                BatchReply::Ready(&["1"]),
+                BatchReply::Ready(&["2"]),
+                BatchReply::Ready(&["5", "6"]),
+            ],
+        };
+        let batch = prepare_pool_fixture(
+            6,
+            &loader,
+            Instant::now() + std::time::Duration::from_secs(5),
+        )
+        .await;
+        assert!(batch.complete);
+        assert_eq!(batch.songs[0].song_id, "1");
+        assert_eq!(batch.songs[1].song_id, "2");
+        assert!(batch.songs[..3].iter().all(|song| !song.mystery_mode));
+        assert!(batch.songs[3].mystery_mode);
+        assert_eq!(batch.songs[3].title, "???");
+        assert!(batch.songs.iter().all(SongCardDto::details_ready));
+        assert_eq!(
+            *loader.requests.lock().unwrap(),
+            [
+                vec!["1", "2", "3", "4"],
+                vec!["2", "3", "4"],
+                vec!["5", "6"]
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn pool_keeps_ready_cards_at_the_timeout_or_rate_limit() {
+        for reply in [BatchReply::Stalled, BatchReply::RateLimited] {
+            let loader = ScriptedBatch {
+                requests: Default::default(),
+                replies: vec![BatchReply::Ready(&["1"]), reply],
+            };
+            let batch = prepare_pool_fixture(
+                8,
+                &loader,
+                Instant::now() + std::time::Duration::from_millis(500),
+            )
+            .await;
+            assert!(!batch.complete);
+            assert_eq!(batch.songs.len(), 1);
+            assert_eq!(batch.songs[0].song_id, "1");
+            assert_eq!(batch.songs[0].title, "Track 1");
+            assert_eq!(
+                *loader.requests.lock().unwrap(),
+                [vec!["1", "2", "3", "4"], vec!["2", "3", "4"]]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn pool_stops_after_two_refills_without_repeating_a_candidate() {
+        let loader = ScriptedBatch {
+            requests: Default::default(),
+            replies: vec![
+                BatchReply::Ready(&["1"]),
+                BatchReply::Ready(&[]),
+                BatchReply::Ready(&[]),
+                BatchReply::Ready(&[]),
+                BatchReply::Ready(&[]),
+                BatchReply::Ready(&[]),
+            ],
+        };
+        let batch = prepare_pool_fixture(
+            13,
+            &loader,
+            Instant::now() + std::time::Duration::from_secs(5),
+        )
+        .await;
+        assert!(!batch.complete);
+        assert_eq!(batch.songs.len(), 1);
+        let requests = loader.requests.lock().unwrap();
+        assert_eq!(requests.len(), 6);
+        assert_eq!(requests[2], requests[3]);
+        assert_eq!(requests[4], requests[5]);
+        assert_eq!(
+            [0, 2, 4]
+                .into_iter()
+                .flat_map(|round| &requests[round])
+                .collect::<HashSet<_>>()
+                .len(),
+            10
+        );
     }
 
     #[tokio::test]

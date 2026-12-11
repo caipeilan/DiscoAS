@@ -3,16 +3,16 @@
 use crate::{
     core::{
         cache::Cache,
-        discover::{load_pool_batch, load_snapshot_card, select_batch_weighted},
+        discover::{load_pool_batch, load_snapshot_card, select_batch_weighted, PreparedCards},
         playlist::SourceKind,
         source_snapshot::{SourcePool, SourceSnapshot},
     },
     hand::{HandStore, StoredHandCard},
     history::{HistoryEntry, HistorySnapshot, HistoryStore},
     image_cache::{
-        history_source_cover, history_thumbnail, library_key, prepare_batch_covers, prepare_song_cover,
-        read_library_cover_cached, save_history_thumbnails, save_library_covers, stored_history_source,
-        HistoryThumbnailEncoder, HistoryThumbnailWrite,
+        history_source_cover, history_thumbnail, library_key, prepare_batch_covers_until,
+        prepare_song_cover, read_library_cover_cached, save_history_thumbnails, save_library_covers,
+        stored_history_source, HistoryThumbnailEncoder, HistoryThumbnailWrite,
     },
     model::{
         CanonicalSongMetadata, DiscoveryStateDto, HistoryCoverDto, HistoryIdentity,
@@ -29,6 +29,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::time::Instant;
 
 pub const BATCH_PREPARATION_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -52,6 +53,14 @@ pub struct ReplacementTicket {
 pub struct PreparedReplacement {
     ticket: ReplacementTicket,
     song: SongCardDto,
+}
+
+/// Diagnostic fields are separate from the short error shown in the app.
+pub struct ReplacementFailure {
+    pub platform: String,
+    pub candidate_id: String,
+    pub code: String,
+    pub message: String,
 }
 
 struct SamplingInputs {
@@ -353,8 +362,10 @@ impl DiscoveryService {
             &inputs.snapshot,
             &inputs.excluded,
             &inputs.weights,
+            None,
         )
         .await
+        .map(|batch| batch.songs)
     }
 
     /// One captured source pool, exclusion set and weight map can serve the queue
@@ -366,100 +377,77 @@ impl DiscoveryService {
         snapshot: &SourcePool,
         excluded: &HashSet<String>,
         weights: &HashMap<String, f64>,
-    ) -> Result<Vec<SongCardDto>, String> {
-        tokio::time::timeout(deadline, async {
-            let mut songs = load_pool_batch(snapshot, setting, &self.cache, excluded, weights)
-                .await
-                .map_err(|error| match error {
-                    crate::error::AppError::Json(_) => {
-                        "本地歌单缓存不可用，请到歌单页更新此歌单".into()
-                    }
-                    crate::error::AppError::Platform(message) => message,
-                    other => other.to_string(),
-                })?;
-            prepare_batch_covers(&self.cache, &mut songs).await;
-            for song in &songs {
-                if let Some(url) = song
-                    .real_cover_url
-                    .as_ref()
-                    .filter(|url| **url != song.album_pic_url)
+        existing: Option<Vec<SongCardDto>>,
+    ) -> Result<PreparedCards, String> {
+        let deadline = Instant::now() + deadline;
+        let mut batch = load_pool_batch(
+            snapshot,
+            setting,
+            &self.cache,
+            excluded,
+            weights,
+            deadline,
+            existing,
+        )
+        .await
+        .map_err(|error| match error {
+            crate::error::AppError::Json(_) => "本地歌单缓存不可用，请到歌单页更新此歌单".into(),
+            crate::error::AppError::Platform(message) => message,
+            other => other.to_string(),
+        })?;
+        batch.complete &=
+            prepare_batch_covers_until(&self.cache, &mut batch.songs, Some(deadline)).await;
+        for song in &batch.songs {
+            if let Some(url) = song
+                .real_cover_url
+                .as_ref()
+                .filter(|url| **url != song.album_pic_url)
+            {
+                if tokio::time::timeout_at(deadline, prepare_song_cover(&self.cache, url))
+                    .await
+                    .is_err()
                 {
-                    let _ = prepare_song_cover(&self.cache, url).await;
+                    batch.complete = false;
+                    break;
                 }
             }
-            Ok(songs)
-        })
-        .await
-        .map_err(|_| "网络连接超时".to_string())?
+        }
+        Ok(batch)
     }
 
-    /// A transient detail failure is never a reusable, fully prepared card.
-    /// Retry only the failed identities, preserving the chosen slots and mystery mask.
+    /// Recover older prepared data through the same retry and refill used by a new draw.
     async fn repair_failed_batch(
         &self,
         setting: &MusicSetting,
-        mut songs: Vec<SongCardDto>,
+        inputs: &SamplingInputs,
+        songs: Vec<SongCardDto>,
     ) -> Result<Vec<SongCardDto>, String> {
-        if !songs.iter().any(|song| song.detail_error.is_some()) {
+        if songs.iter().all(SongCardDto::details_ready) {
             return Ok(songs);
         }
-        let (_, source) = self.source_snapshot(setting)?;
-        tokio::time::timeout(BATCH_PREPARATION_TIMEOUT, async {
-            let failed: Vec<_> = songs
+        let mut excluded = inputs.excluded.clone();
+        excluded.extend(
+            self.cache
+                .discovery_session
+                .lock()
+                .await
+                .replaced_song_ids
                 .iter()
-                .enumerate()
-                .filter(|(_, song)| song.detail_error.is_some())
-                .map(|(index, song)| (index, song.clone()))
-                .collect();
-            let mut failed = failed.into_iter();
-            loop {
-                let group = [failed.next(), failed.next(), failed.next(), failed.next()];
-                if group.iter().all(Option::is_none) {
-                    break;
-                }
-                let pool = &source;
-                let cache = &self.cache;
-                let repair = |entry: Option<(usize, SongCardDto)>| async move {
-                    let Some((index, mut song)) = entry else {
-                        return Ok::<_, String>(None);
-                    };
-                    // Card assembly fills the canonical metadata but a reused DTO must
-                    // not carry its previous failure flag into a successful retry.
-                    song.detail_error = None;
-                    song.cover_error = None;
-                    song.cover_data_uri = None;
-                    let snapshot = pool.sources.iter().find(|source| {
-                        source.playlist.platform == song.platform && source.playlist.source_id == song.source_id
-                            && source.playlist.source_kind.as_str() == song.source_kind
-                    }).ok_or("歌曲来源已改变，请重新发现歌曲")?;
-                    let song = load_snapshot_card(snapshot, setting, cache, song)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    if let Some(error) = &song.detail_error {
-                        return Err(error.clone());
-                    }
-                    Ok(Some((index, song)))
-                };
-                let [a, b, c, d] = group;
-                let (a, b, c, d) = tokio::join!(repair(a), repair(b), repair(c), repair(d));
-                for result in [a, b, c, d] {
-                    if let Some((index, mut song)) = result? {
-                        prepare_batch_covers(&self.cache, std::slice::from_mut(&mut song)).await;
-                        if let Some(url) = song
-                            .real_cover_url
-                            .as_ref()
-                            .filter(|url| **url != song.album_pic_url)
-                        {
-                            let _ = prepare_song_cover(&self.cache, url).await;
-                        }
-                        songs[index] = song;
-                    }
-                }
-            }
-            Ok(songs)
-        })
+                .cloned(),
+        );
+        if setting.deduplicate_preloaded_batches {
+            excluded.extend(self.cache.reserved_song_ids(&inputs.source.platform).await);
+        }
+        self.prepare_parts(
+            setting,
+            BATCH_PREPARATION_TIMEOUT,
+            &inputs.snapshot,
+            &excluded,
+            &inputs.weights,
+            Some(songs),
+        )
         .await
-        .map_err(|_| "网络连接超时".to_string())?
+        .map(|batch| batch.songs)
     }
 
     /// Select a prepared batch, or preserve the currently presented batch.
@@ -484,15 +472,30 @@ impl DiscoveryService {
         if !force {
             let current = self.cache.current_batch.lock().await.clone();
             if let Some(songs) = current {
-                let songs = if songs.iter().any(|song| song.detail_error.is_some()) {
-                    let songs = self.repair_failed_batch(&setting, songs).await?;
-                    // Metadata repair keeps the same identities, display round and budget.
-                    self.cache
-                        .update_current_batch_metadata(songs.clone())
-                        .await;
-                    songs
+                let (songs, newly_selected) = if songs.iter().any(|song| !song.details_ready()) {
+                    let original = play_args(&songs);
+                    let repaired = match self.repair_failed_batch(&setting, &inputs, songs).await {
+                        Ok(repaired) => repaired,
+                        Err(error) => {
+                            self.cache.release_current_batch().await;
+                            return Err(error);
+                        }
+                    };
+                    let changed = repaired.len() != original.len()
+                        || repaired
+                            .iter()
+                            .zip(&original)
+                            .any(|(song, args)| !matches_identity(song, args));
+                    if changed {
+                        self.cache.restore_current_batch(repaired.clone()).await;
+                    } else {
+                        self.cache
+                            .update_current_batch_metadata(repaired.clone())
+                            .await;
+                    }
+                    (repaired, changed)
                 } else {
-                    songs
+                    (songs, false)
                 };
                 let state = self
                     .status_for(&setting, remaining)
@@ -500,7 +503,7 @@ impl DiscoveryService {
                     .with_songs(songs.clone());
                 return Ok(DiscoveryBatch {
                     songs,
-                    newly_selected: false,
+                    newly_selected,
                     state,
                 });
             }
@@ -522,9 +525,9 @@ impl DiscoveryService {
                     {
                         restored = returned;
                         let reusable = (returned
-                            && batch.iter().any(|song| song.detail_error.is_some()))
+                            && batch.iter().any(|song| !song.details_ready()))
                         .then(|| batch.clone());
-                        match self.repair_failed_batch(&setting, batch).await {
+                        match self.repair_failed_batch(&setting, &inputs, batch).await {
                             Ok(batch) => break batch,
                             Err(error) => {
                                 if let Some(batch) = reusable {
@@ -543,8 +546,10 @@ impl DiscoveryService {
                             &inputs.snapshot,
                             &inputs.excluded,
                             &inputs.weights,
+                            None,
                         )
-                        .await?;
+                        .await?
+                        .songs;
                 }
             }
         };
@@ -637,20 +642,18 @@ impl DiscoveryService {
                     &inputs.snapshot,
                     excluded,
                     &inputs.weights,
+                    None,
                 ) => prepared,
             };
             match prepared {
                 Ok(batch) => {
-                    // The foreground may offer a playable fallback on a temporary
-                    // metadata failure. Background work must not freeze that failure
-                    // into all later discoveries or retry it in an unbounded loop.
-                    if let Some(error) = batch.iter().find_map(|song| song.detail_error.as_ref()) {
-                        return Err(error.clone());
+                    if !batch.complete {
+                        return Err("预加载未能准备完整批次".into());
                     }
                     self.cache
                         .push_if_current_with_dedup(
                             generation,
-                            batch,
+                            batch.songs,
                             setting.deduplicate_preloaded_batches,
                         )
                         .await;
@@ -796,33 +799,53 @@ impl DiscoveryService {
         &self,
         ticket: ReplacementTicket,
     ) -> Result<PreparedReplacement, String> {
-        let song = tokio::time::timeout(BATCH_PREPARATION_TIMEOUT, async {
-            let mut song = load_snapshot_card(
+        self.prepare_replacement_with_diagnostics(ticket)
+            .await
+            .map_err(|error| error.message)
+    }
+
+    pub async fn prepare_replacement_with_diagnostics(
+        &self,
+        ticket: ReplacementTicket,
+    ) -> Result<PreparedReplacement, ReplacementFailure> {
+        let failure = |code: String, message: String| ReplacementFailure {
+            platform: ticket.candidate.platform.clone(),
+            candidate_id: ticket.candidate.song_id.clone(),
+            code,
+            message,
+        };
+        let deadline = Instant::now() + BATCH_PREPARATION_TIMEOUT;
+        let mut song = tokio::time::timeout_at(
+            deadline,
+            load_snapshot_card(
                 &ticket.source_data,
                 &ticket.setting,
                 &self.cache,
                 ticket.candidate.clone(),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            if song.detail_error.is_some() {
-                return Err("歌曲信息不可用，请重试".to_string());
-            }
-            prepare_batch_covers(&self.cache, std::slice::from_mut(&mut song)).await;
-            if let Some(error) = &song.cover_error {
-                return Err(error.clone());
-            }
-            if let Some(url) = song
-                .real_cover_url
-                .as_ref()
-                .filter(|url| **url != song.album_pic_url)
-            {
-                let _ = prepare_song_cover(&self.cache, url).await;
-            }
-            Ok(song)
-        })
+            ),
+        )
         .await
-        .map_err(|_| "网络连接超时".to_string())??;
+        .map_err(|_| failure("detail_timeout".into(), "网络连接超时".into()))?
+        .map_err(|error| {
+            failure(
+                format!("detail_{}", error.diagnostic_code()),
+                "歌曲信息不可用，请重试".into(),
+            )
+        })?;
+        song.cover_data_uri = tokio::time::timeout_at(
+            deadline,
+            prepare_song_cover(&self.cache, &song.album_pic_url),
+        )
+        .await
+        .map_err(|_| failure("cover_timeout".into(), "网络连接超时".into()))?
+        .map_err(|error| {
+            let code = if error == "封面不是支持的图片格式" {
+                "cover_invalid_format"
+            } else {
+                "cover_load_failed"
+            };
+            failure(code.into(), error)
+        })?;
         Ok(PreparedReplacement { ticket, song })
     }
 
@@ -1462,6 +1485,7 @@ fn matches_identity(song: &SongCardDto, args: &PlaySongArgs) -> bool {
 fn history_cards(batch: &[SongCardDto]) -> Vec<SongCardDto> {
     batch
         .iter()
+        .filter(|song| song.details_ready())
         .map(|song| SongCardDto {
             song_id: song.song_id.clone(),
             title: song.title.clone(),
@@ -1868,6 +1892,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn foreground_commits_and_records_only_the_ready_cards() {
+        let fixture = Fixture::new();
+        fixture.settings(true);
+        fixture.source_many(4);
+        fixture.configure(|setting| {
+            setting.normal_song_count = 4;
+            setting.mystery_songs_enabled = false;
+        });
+        let path = fixture.0.join("Spotify/playlist/source.json");
+        let mut source: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for track in &mut source["tracks_info"].as_array_mut().unwrap()[1..] {
+            track["name"] = "".into();
+        }
+        std::fs::write(&path, serde_json::to_vec(&source).unwrap()).unwrap();
+        let cache = Cache::new();
+        let service = fixture.service(cache.clone());
+        let batch = service.discover(false).await.unwrap();
+        assert_eq!(batch.songs.len(), 1);
+        assert_eq!(batch.songs[0].song_id, "0");
+        assert!(batch.songs[0].details_ready());
+        assert_eq!(service.get_state().await.unwrap().songs, batch.songs);
+        assert!(service.preload().await.is_err());
+        assert_eq!(cache.batch_count().await, 0);
+        assert!(service
+            .record_discovery_displayed(&identities(&batch.songs))
+            .await
+            .unwrap());
+        let history = service.history().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].title, "Song 0");
+
+        source["tracks_info"][0]["name"] = "".into();
+        std::fs::write(path, serde_json::to_vec(&source).unwrap()).unwrap();
+        assert!(service.discover(true).await.is_err());
+        assert!(cache.current_batch.lock().await.is_none());
+        assert_eq!(service.history().unwrap(), history);
+    }
+
+    #[tokio::test]
     async fn reusing_a_failed_batch_repairs_information_without_resetting_its_session() {
         let fixture = Fixture::new();
         fixture.settings(false);
@@ -1939,7 +2003,9 @@ mod tests {
         let service = fixture.service(cache.clone());
         let mut songs = service.discover(false).await.unwrap().songs;
         let original = songs.clone();
-        songs[0].detail_error = Some("temporary failure".into());
+        for song in &mut songs {
+            song.detail_error = Some("temporary failure".into());
+        }
         *cache.current_batch.lock().await = Some(songs.clone());
         cache.discovery_session.lock().await.replacement_used = 1;
         cache.discovery_session.lock().await.round_displayed = true;
@@ -2635,7 +2701,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn batch_timeout_cancels_cover_preparation_without_publishing_partial_cards() {
+    async fn batch_timeout_keeps_ready_details_when_covers_are_slow() {
         use std::{io::Read, net::TcpListener};
         let fixture = Fixture::new();
         fixture.settings(false);
@@ -2666,13 +2732,13 @@ mod tests {
         std::fs::write(path, serde_json::to_vec(&raw).unwrap()).unwrap();
         let cache = Cache::new();
         let service = fixture.service(cache.clone());
-        assert_eq!(
-            service
-                .prepare_with_timeout(&service.settings().unwrap(), Duration::from_millis(25))
-                .await
-                .unwrap_err(),
-            "网络连接超时"
-        );
+        let songs = service
+            .prepare_with_timeout(&service.settings().unwrap(), Duration::from_millis(50))
+            .await
+            .unwrap();
+        assert_eq!(songs.len(), 2);
+        assert!(songs.iter().all(SongCardDto::details_ready));
+        assert!(songs.iter().all(|song| song.cover_data_uri.is_none()));
         assert!(cache.current_batch.lock().await.is_none());
         assert_eq!(cache.batch_count().await, 0);
         assert!(!service.history.path().exists());
@@ -2870,7 +2936,14 @@ mod tests {
             fingerprint: format!("{:x}", md5::compute(serde_json::to_vec(&raw).unwrap())),
             raw,
         });
-        assert!(service.prepare_replacement(ticket).await.is_err());
+        let candidate_id = ticket.candidate.song_id.clone();
+        let error = service
+            .prepare_replacement_with_diagnostics(ticket)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "cover_load_failed");
+        assert_eq!(error.candidate_id, candidate_id);
         assert_eq!(service.get_state().await.unwrap().replacements_remaining, 1);
         assert_eq!(service.get_state().await.unwrap().songs, original.songs);
     }

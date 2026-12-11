@@ -23,7 +23,7 @@ pub(crate) struct SourcePool {
 }
 
 impl SourcePool {
-    fn new(sources: Vec<Arc<SourceSnapshot>>) -> Self {
+    pub(super) fn new(sources: Vec<Arc<SourceSnapshot>>) -> Self {
         let mut owner = HashMap::new();
         let merged = (sources.len() > 1).then(|| {
             let first = &sources[0].playlist;

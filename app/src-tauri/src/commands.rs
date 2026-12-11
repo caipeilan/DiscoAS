@@ -184,24 +184,42 @@ pub async fn replace_discovery_song(
     args: PlaySongArgs,
     batch_epoch: u64,
 ) -> Result<DiscoveryStateDto, String> {
-    let service = discovery_service(&app, cache.inner())?;
+    use crate::desktop::diagnostics::{replacement_preparation_failed, replacement_rejected};
+    const CONTEXT: &str = "discovery_replace";
+    let service = discovery_service(&app, cache.inner())
+        .map_err(|error| replacement_rejected(&app, CONTEXT, "select", error))?;
     let ticket = {
         let guard = cache.operation.lock().await;
         if crate::desktop::discovery_preview::isolated(&app) {
-            return Err("错误：预览中不能替换歌曲".into());
+            return Err(replacement_rejected(
+                &app,
+                CONTEXT,
+                "select",
+                "错误：预览中不能替换歌曲".into(),
+            ));
         }
         service
             .replacement_ticket_in_operation(&args, batch_epoch, &guard)
-            .await?
+            .await
+            .map_err(|error| replacement_rejected(&app, CONTEXT, "select", error))?
     };
-    let prepared = service.prepare_replacement(ticket).await?;
+    let prepared = service
+        .prepare_replacement_with_diagnostics(ticket)
+        .await
+        .map_err(|error| replacement_preparation_failed(&app, CONTEXT, error))?;
     let guard = cache.operation.lock().await;
     if crate::desktop::discovery_preview::isolated(&app) {
-        return Err("错误：预览中不能替换歌曲".into());
+        return Err(replacement_rejected(
+            &app,
+            CONTEXT,
+            "commit",
+            "错误：预览中不能替换歌曲".into(),
+        ));
     }
     let state = service
         .commit_replacement_in_operation(prepared, &guard)
-        .await?;
+        .await
+        .map_err(|error| replacement_rejected(&app, CONTEXT, "commit", error))?;
     emit_complete(&app, cache.inner(), &state);
     spawn_preload(app, cache.inner().clone());
     Ok(state)

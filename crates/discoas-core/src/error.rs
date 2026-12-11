@@ -39,6 +39,80 @@ impl fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
+impl AppError {
+    /// A bounded category for diagnostics, without response text or URLs.
+    pub(crate) fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::Http(message) => match message.as_str() {
+                "错误：网络连接超时" => "timeout",
+                "错误：无法连接服务器" => "connection_failed",
+                "错误：访问受限" => "access_denied",
+                "错误：来源不存在" => "http_404",
+                "错误：请求过于频繁" => "http_429",
+                "错误：平台数据无效" => "invalid_response",
+                "错误：平台服务暂不可用" => "http_5xx",
+                _ => "request_failed",
+            },
+            Self::NotFound(_) => "missing",
+            Self::Json(_) => "invalid_response",
+            Self::Io(_) => "io_failed",
+            Self::UnsupportedPlatform(_) => "unsupported_platform",
+            Self::Platform(message) => {
+                let code = message
+                    .strip_prefix("网易云返回业务码 ")
+                    .or_else(|| {
+                        message
+                            .strip_prefix("QQ 音乐")?
+                            .split_once("返回业务码 ")
+                            .map(|(_, code)| code)
+                    })
+                    .and_then(|suffix| suffix.split_once(':'))
+                    .map(|(code, _)| code.trim_matches('"'));
+                match code.and_then(|code| code.parse::<u16>().ok()) {
+                    Some(429) => "http_429",
+                    Some(401 | 403) => "access_denied",
+                    Some(404) => "http_404",
+                    Some(500..=599) => "http_5xx",
+                    _ if ["名称缺失", "歌曲信息不完整", "歌曲详情列表缺失"]
+                        .iter()
+                        .any(|part| message.contains(part)) =>
+                    {
+                        "missing"
+                    }
+                    _ => "platform_failed",
+                }
+            }
+        }
+    }
+
+    pub(crate) fn blocks_detail_requests(&self) -> bool {
+        matches!(self.diagnostic_code(), "http_429" | "access_denied")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_codes_and_missing_details_have_safe_diagnostic_categories() {
+        for (error, expected) in [
+            (AppError::Http("错误：网络连接超时".into()), "timeout"),
+            (
+                AppError::Platform("网易云返回业务码 \"429\": Too many requests".into()),
+                "http_429",
+            ),
+            (
+                AppError::Platform("QQ 音乐请求返回业务码 403: Denied".into()),
+                "access_denied",
+            ),
+            (AppError::NotFound("歌曲详情未返回".into()), "missing"),
+        ] {
+            assert_eq!(error.diagnostic_code(), expected);
+        }
+    }
+}
+
 impl From<std::io::Error> for AppError {
     fn from(e: std::io::Error) -> Self {
         AppError::Io(e)

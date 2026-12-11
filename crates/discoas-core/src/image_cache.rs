@@ -586,16 +586,33 @@ mod tests {
 
 /// Prepare complete cover bytes before a discovery batch is presented.
 pub async fn prepare_batch_covers(cache: &Arc<Cache>, songs: &mut [crate::model::SongCardDto]) {
+    for song in songs.iter_mut() {
+        song.cover_data_uri = None;
+    }
+    prepare_batch_covers_until(cache, songs, None).await;
+}
+
+/// Keep completed covers if the discovery deadline stops outstanding requests.
+pub(crate) async fn prepare_batch_covers_until(
+    cache: &Arc<Cache>,
+    songs: &mut [crate::model::SongCardDto],
+    deadline: Option<tokio::time::Instant>,
+) -> bool {
     let mut urls = songs
         .iter()
+        .filter(|song| song.cover_data_uri.is_none())
         .map(|s| s.album_pic_url.clone())
         .filter(|url| !url.is_empty())
         .collect::<std::collections::HashSet<_>>()
-        .into_iter();
+        .into_iter()
+        .peekable();
     let mut tasks = tokio::task::JoinSet::new();
     let mut results = std::collections::HashMap::new();
+    let mut complete = true;
     loop {
-        while tasks.len() < 4 {
+        while tasks.len() < 4
+            && deadline.is_none_or(|deadline| tokio::time::Instant::now() < deadline)
+        {
             let Some(url) = urls.next() else {
                 break;
             };
@@ -605,7 +622,21 @@ pub async fn prepare_batch_covers(cache: &Arc<Cache>, songs: &mut [crate::model:
                 (url, result)
             });
         }
-        match tasks.join_next().await {
+        if tasks.is_empty() {
+            complete = urls.peek().is_none();
+            break;
+        }
+        let result = match deadline {
+            Some(deadline) => match tokio::time::timeout_at(deadline, tasks.join_next()).await {
+                Ok(result) => result,
+                Err(_) => {
+                    complete = false;
+                    break;
+                }
+            },
+            None => tasks.join_next().await,
+        };
+        match result {
             Some(Ok((url, result))) => {
                 results.insert(url, result);
             }
@@ -614,7 +645,9 @@ pub async fn prepare_batch_covers(cache: &Arc<Cache>, songs: &mut [crate::model:
         }
     }
     for song in songs {
-        song.cover_data_uri = None;
+        if song.cover_data_uri.is_some() {
+            continue;
+        }
         song.cover_error = None;
         match results.get(&song.album_pic_url) {
             Some(Ok(data)) => song.cover_data_uri = data.clone(),
@@ -622,4 +655,5 @@ pub async fn prepare_batch_covers(cache: &Arc<Cache>, songs: &mut [crate::model:
             _ => {}
         }
     }
+    complete
 }

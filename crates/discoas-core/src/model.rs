@@ -53,6 +53,12 @@ pub struct SongCardDto {
     pub playback_metadata: PlaybackMetadata,
 }
 
+impl SongCardDto {
+    pub(crate) fn details_ready(&self) -> bool {
+        self.detail_error.is_none() && self.real_metadata.is_some()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveryStateDto {

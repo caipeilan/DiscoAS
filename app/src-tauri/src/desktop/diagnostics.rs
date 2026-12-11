@@ -71,6 +71,48 @@ pub fn log_event(app: &tauri::AppHandle, context: &str, code: &str) {
     };
     crate::services::logging::log_event(&root, context, code);
 }
+
+pub fn replacement_preparation_failed(
+    app: &tauri::AppHandle,
+    context: &str,
+    failure: discoas_core::discovery_service::ReplacementFailure,
+) -> String {
+    let context = format!("{context}_{}", failure.platform);
+    let mut code = failure.code;
+    if !failure.candidate_id.is_empty()
+        && failure.candidate_id.len() <= 32
+        && failure
+            .candidate_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        code.push('_');
+        code.push_str(&failure.candidate_id);
+    }
+    log_event(app, &context, &code);
+    failure.message
+}
+
+pub fn replacement_rejected(
+    app: &tauri::AppHandle,
+    context: &str,
+    phase: &str,
+    error: String,
+) -> String {
+    let reason = match error.as_str() {
+        "歌曲来源已改变，请重新发现歌曲" => "stale_batch",
+        "本次发现的替换次数已用完" => "limit_exhausted",
+        "没有可替换的歌曲" => "no_candidate",
+        "神秘歌曲不能替换" => "mystery_card",
+        "错误：预览中不能替换歌曲" | "错误：预览中不能修改迷你发现卡" => {
+            "preview_active"
+        }
+        "错误：迷你发现未开启" => "mini_disabled",
+        _ => "state_unavailable",
+    };
+    log_event(app, context, &format!("{phase}_{reason}"));
+    error
+}
 pub fn trace_auto_hand(token: u64, stage: &str, detail: &str) {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     trace_auto_hand_at(token, stage, detail, stamp);
