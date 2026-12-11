@@ -93,7 +93,7 @@ export function HandWindow() {
         style={style} onAnimationEnd={(event) => { if (event.target === event.currentTarget) { removing?.complete(); if (flyingCard) finishFlight(); finishCardTransition(card.id); } }} onPointerDown={(e) => onCardPointerDown(card, e)} onPointerMove={(e) => onCardPointerMove(card, e)} onPointerUp={endDrag} onPointerCancel={cancelDrag} onLostPointerCapture={() => lostPointerCapture(card.id)}>
         <div className="hand-flip" data-flippable={card.discovery || revealedArrival || undefined}><div className="hand-card-face">
           <HandCardContent card={card} />
-          {!snapshot.preview && !card.placeholder && (!card.discovery || snapshot.discovery?.replacementEnabled) && <button className="hand-discard" aria-label={card.discovery ? t("替换这张迷你发现卡") : t("弃掉此牌")} disabled={!!busy || !!card.discovery && !snapshot.discovery?.replacementsRemaining}
+          {!snapshot.preview && !card.placeholder && (!card.discovery || !card.song.mysteryMode && snapshot.discovery?.replacementEnabled) && <button className="hand-discard" aria-label={card.discovery ? t("替换这张迷你发现卡") : t("弃掉此牌")} disabled={!!busy || !!card.discovery && !snapshot.discovery?.replacementsRemaining}
             onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); void operation("discard_hand_card", card); }}><Icon name={card.discovery ? "refresh" : "close"} size={14} /></button>}
           {(playing || collecting) && <div className="hand-release-label"><Icon name={collecting ? "hand" : "play"} size={10} />{t(collecting ? "松开以加入手牌" : "松开以播放")}</div>}
         </div>{card.discovery ? (

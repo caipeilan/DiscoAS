@@ -246,7 +246,8 @@ export function useHandController() {
     finally { if (mounted.current) { setDiscoveryPhase(""); busyRef.current = ""; setBusy(""); } }
   };
   const operation = async (name: "play_hand_card" | "discard_hand_card" | "collect_hand_discovery_card", card: HandCard, pose?: CardPose, insert = 0) => {
-    if (autoStateRef.current.busy || busyRef.current || current.current.preview) return;
+    if (autoStateRef.current.busy || busyRef.current || current.current.preview
+      || (card.discovery && card.song.mysteryMode && name === "discard_hand_card")) return;
     busyRef.current = card.id; setBusy(card.id); setError("");
     if (name === "play_hand_card") {
       presentedPlay.current = { id: card.id };

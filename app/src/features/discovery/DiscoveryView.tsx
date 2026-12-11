@@ -184,9 +184,9 @@ export function DiscoveryView({ state, grid, status, loading, entering, songErro
                   <img src={appLogo} alt="" draggable={false} />
                 </div>
               </div>
-              {song && status.replacementEnabled && !preview && !entering && (
+              {song && !song.mysteryMode && status.replacementEnabled && !preview && !entering && (
                 <button className="song-replace-button" type="button" tabIndex={-1}
-                  aria-label={song.mysteryMode ? t("替换神秘歌曲") : t("替换 {p0}", { p0: song.title })}
+                  aria-label={t("替换 {p0}", { p0: song.title })}
                   disabled={!active || busySlot !== null || status.replacementsRemaining < 1}
                   onClick={(event) => { event.stopPropagation(); void replace(song); }}>
                   <Icon name="refresh" className={replacing === i ? "spin" : ""} />

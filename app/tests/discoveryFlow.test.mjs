@@ -19,7 +19,7 @@ const deferred = () => {
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 };
-function controller({ deferredPlayback = false, deferredReplacement = false, deferredClose = false, deferredArrival = false, failedReplacement = false, preview = false, floating = false, desktop = false, hand = false, keepDiscoveryOpen = false, failedCollection = false, cardFace = null, entranceGrid = null } = {}) {
+function controller({ deferredPlayback = false, deferredReplacement = false, deferredClose = false, deferredArrival = false, failedReplacement = false, mystery = false, preview = false, floating = false, desktop = false, hand = false, keepDiscoveryOpen = false, failedCollection = false, cardFace = null, entranceGrid = null } = {}) {
   const ready = deferred();
   const playback = deferred();
   const replacement = deferred();
@@ -60,7 +60,7 @@ function controller({ deferredPlayback = false, deferredReplacement = false, def
       }
     },
   };
-  const song = { songId: "track-1", platform: "Spotify", sourceId: "source-1", sourceKind: "playlist", filename: "", mysteryMode: false, title: "Song" };
+  const song = { songId: "track-1", platform: "Spotify", sourceId: "source-1", sourceKind: "playlist", filename: "", mysteryMode: mystery, title: "Song" };
   let batch = 0;
   let state = { songs: [], batchEpoch: 0, remainingSongs: 100, replacementsRemaining: 1,
     exclusionEnabled: true, replacementEnabled: true, preview };
@@ -333,7 +333,6 @@ test("a later discovery survives an earlier playback completing", async () => {
 });
 
 test("a cover-ready replacement commits behind the card back and locks input until the front returns", async () => {
-  const started = deferred();
   const turned = deferred();
   const revealed = deferred();
   const turns = [];
@@ -341,7 +340,6 @@ test("a cover-ready replacement commits behind the card back and locks input unt
   const harness = controller({ deferredReplacement: true, cardFace: { animate(frames, timing) {
     const index = turns.length;
     turns.push({ frames, timing });
-    if (index === 0) started.resolve();
     return { finished: (index === 0 ? turned : revealed).promise, cancel: () => cancelled.push(index) };
   } } });
   const render = await harness.mount();
@@ -349,6 +347,7 @@ test("a cover-ready replacement commits behind the card back and locks input unt
   await render().discover();
   const displayed = render();
   const pending = displayed.replace(displayed.songs[0]);
+  assert.equal(turns.length, 1, "the first turn starts while the lookup is pending");
   await displayed.play(displayed.songs[0]);
   await displayed.replace(displayed.songs[0]);
   assert.equal(harness.calls.filter((call) => call.name === "replace_discovery_song").length, 1);
@@ -356,7 +355,9 @@ test("a cover-ready replacement commits behind the card back and locks input unt
   assert.equal(render().songs[0].songId, "track-1");
   assert.equal(render().status.replacementsRemaining, 1);
   harness.replacement.resolve();
-  await started.promise;
+  await new Promise(setImmediate);
+  assert.equal(harness.preparedBatches.length, 2);
+  assert.equal(turns.length, 1, "a prepared song waits for the back");
   assert.equal(render().songs[0].songId, "track-1");
   turned.resolve();
   await pending;
@@ -382,13 +383,62 @@ test("a cover-ready replacement commits behind the card back and locks input unt
   assert.deepEqual(cancelled, [0, 1]);
 });
 
-test("failed replacements retain cards and their remaining allowance", async () => {
-  const harness = controller({ failedReplacement: true });
+test("a card holds its back while both lookup and cover decoding are pending", async () => {
+  const turned = deferred();
+  let turns = 0;
+  const harness = controller({ deferredReplacement: true, cardFace: { animate() {
+    return { finished: turns++ ? Promise.resolve() : turned.promise, cancel() {} };
+  } } });
+  const render = await harness.mount();
+  harness.ready.resolve();
+  await render().discover();
+  const displayed = render();
+  const covers = harness.nextCovers();
+  const pending = displayed.replace(displayed.songs[0]);
+  turned.resolve();
+  await new Promise(setImmediate);
+  assert.equal(turns, 1);
+  assert.equal(render().songs[0], displayed.songs[0]);
+  harness.replacement.resolve();
+  await new Promise(setImmediate);
+  assert.equal(harness.preparedBatches.length, 2);
+  assert.equal(turns, 1);
+  assert.equal(render().songs[0], displayed.songs[0]);
+  covers.resolve();
+  await pending;
+  assert.equal(turns, 2);
+  assert.equal(render().songs[0].songId, "track-2");
+});
+
+test("mystery songs keep their card and replacement allowance", async () => {
+  const harness = controller({ mystery: true });
   const render = await harness.mount();
   harness.ready.resolve();
   await render().discover();
   const displayed = render();
   await displayed.replace(displayed.songs[0]);
+  assert.equal(render().songs[0], displayed.songs[0]);
+  assert.equal(render().status.replacementsRemaining, 1);
+  assert.equal(harness.calls.some((call) => call.name === "replace_discovery_song"), false);
+});
+
+test("failed replacements retain cards and their remaining allowance", async () => {
+  const turned = deferred();
+  const turns = [];
+  const harness = controller({ failedReplacement: true, cardFace: { animate(frames) {
+    turns.push(frames);
+    return { finished: turns.length === 1 ? turned.promise : Promise.resolve(), cancel() {} };
+  } } });
+  const render = await harness.mount();
+  harness.ready.resolve();
+  await render().discover();
+  const displayed = render();
+  const pending = displayed.replace(displayed.songs[0]);
+  await new Promise(setImmediate);
+  assert.equal(turns.length, 1);
+  turned.resolve();
+  await pending;
+  assert.deepEqual(turns[1], [{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }]);
   assert.equal(render().songs[0].songId, "track-1");
   assert.equal(render().status.replacementsRemaining, 1);
   assert.deepEqual(render().slotRevision, [0]);
@@ -403,6 +453,7 @@ test("cancelled replacement responses cannot restore cards or acknowledge new hi
   const displayed = render();
   const pending = displayed.replace(displayed.songs[0]);
   await displayed.cancel();
+  assert.equal(render().replacing, null);
   harness.replacement.resolve();
   await pending;
   assert.equal(render().songs.length, 0);

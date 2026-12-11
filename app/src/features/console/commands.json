@@ -819,7 +819,7 @@
   {
     "name": "discovery replace",
     "method": "discovery.replace",
-    "description": "替换指定歌曲并消耗本批替换次数",
+    "description": "替换指定普通歌曲并消耗本批替换次数",
     "usage": "discovery replace <song> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]",
     "group": "发现与单曲播放",
     "positionals": [
@@ -1363,7 +1363,7 @@
   {
     "name": "mini replace",
     "method": "mini.replace",
-    "description": "单卡替换，沿用本批替换预算",
+    "description": "替换单张普通发现卡，沿用本批替换预算",
     "usage": "mini replace <card> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]",
     "group": "手牌、迷你发现与 AUTO",
     "positionals": [

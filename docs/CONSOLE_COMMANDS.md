@@ -176,7 +176,7 @@ event unwatch watch-1
 | `discovery refresh [--force force]` | `discovery.refresh` | `force`: boolean | 请求新批次，沿用原有排除、预加载与批次隔离；DiscoveryState | 支持 |
 | `discovery show` | `discovery.show` | — | 打开实际发现窗口；操作结果对象；失败返回 error | — |
 | `discovery cancel` | `discovery.cancel` | — | 退出发现并按“取消后换一批”设置处理；操作结果对象；失败返回 error | — |
-| `discovery replace <song> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]` | `discovery.replace` | `song`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string | 替换指定歌曲并消耗本批替换次数；操作结果对象；失败返回 error | — |
+| `discovery replace <song> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]` | `discovery.replace` | `song`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string | 替换指定普通歌曲并消耗本批替换次数；操作结果对象；失败返回 error | — |
 | `discovery choose <song> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]` | `discovery.choose` | `song`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string | 按当前模式收牌或播放，并记录选择；操作结果对象；失败返回 error | — |
 | `discovery play <song> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]` | `discovery.play` | `song`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string | 手牌模式关闭时，校验批次与来源后播放指定发现歌曲；操作结果对象；失败返回 error | — |
 | `discovery collect <song> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]` | `discovery.collect` | `song`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string | 将发现卡加入手牌，遵守容量与锁；操作结果对象；失败返回 error | — |
@@ -206,7 +206,7 @@ event unwatch watch-1
 | `hand show-collected <cardId> [--origin origin] [--mystery-cover mysteryCover]` | `hand.show-collected` | `cardId`*: string；`origin`: object；`mysteryCover`: string | 显示已入手的卡片，可指定起点矩形和神秘封面；操作结果对象；失败返回 error | — |
 | `mini state` | `mini.state` | — | 读取迷你发现批次与卡片；{discovery, cards}（省略封面 data URI） | — |
 | `mini refresh` | `mini.refresh` | — | 刷新迷你发现；操作结果对象；失败返回 error | — |
-| `mini replace <card> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]` | `mini.replace` | `card`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string | 单卡替换，沿用本批替换预算；操作结果对象；失败返回 error | — |
+| `mini replace <card> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]` | `mini.replace` | `card`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string | 替换单张普通发现卡，沿用本批替换预算；操作结果对象；失败返回 error | — |
 | `mini collect <card> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind] [--insert insert]` | `mini.collect` | `card`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string；`insert`: integer | 从迷你发现收入普通手牌；操作结果对象；失败返回 error | — |
 | `mini play <card> --batch-epoch <batchEpoch> [--platform platform] [--source-id sourceId] [--source-kind sourceKind]` | `mini.play` | `card`*: identity；`batchEpoch`*: integer；`platform`: string；`sourceId`: string；`sourceKind`: string | 播放选中曲目并准备下一批迷你发现；操作结果对象；失败返回 error | — |
 | `mini reorder <cardIds> --batch-epoch <batchEpoch>` | `mini.reorder` | `cardIds`*: array；`batchEpoch`*: integer | 调整迷你发现顺序；操作结果对象；失败返回 error | — |

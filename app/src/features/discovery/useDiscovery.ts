@@ -71,12 +71,13 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       replacement ? (revisions[i] || 0) + (song !== previous[i] ? 1 : 0)
         : song === previous[i] ? (revisions[i] || 0) : 0));
   }, []);
-  const presentReplacement = useCallback(async (next: DiscoveryState, index: number, isCurrent: () => boolean) => {
+  const presentReplacement = useCallback(async (index: number, load: () => Promise<DiscoveryState>, isCurrent: () => boolean) => {
     if (!isCurrent()) return;
     replacementAnimation.current?.cancel();
     const card = grid.current?.children[index]?.querySelector<HTMLElement>(".song-card-flip");
     if (!card?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      commitState(next, true);
+      const next = await load();
+      if (isCurrent()) commitState(next, true);
       return;
     }
     const options: KeyframeAnimationOptions = { duration: 180, easing: cardFlipEasing, fill: "both" };
@@ -94,10 +95,10 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       }
     };
     try {
-      const atBack = await toBack.finished.then(isCurrent, () => false);
-      if (!atBack) return;
-      // Paint the new front while the back is still facing the viewer.
-      flushSync(() => commitState(next, true));
+      const [next, turned] = await Promise.allSettled([load(), toBack.finished]);
+      if (turned.status === "rejected" || !isCurrent()) return;
+      // Keep the back visible until the new front is ready, or return to the original on failure.
+      if (next.status === "fulfilled") flushSync(() => commitState(next.value, true));
       if (toBack.playState === "idle") return;
       const toFront = card.animate(
         [{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }],
@@ -106,6 +107,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       replacementAnimation.current = toFront;
       const finish = () => release(toFront);
       void toFront.finished.then(finish, finish);
+      if (next.status === "rejected") throw next.reason;
     } finally {
       release(toBack);
     }
@@ -156,6 +158,10 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
   const stateDelivery = useRef(0);
   const invalidateBatch = useCallback((clear = true) => {
     replacementAnimation.current?.cancel();
+    replacementAnimation.current = null;
+    replacingRef.current = null;
+    setFlipping(null);
+    setReplacing(null);
     stopEntrance();
     const revision = ++discoveryRequest.current;
     ++stateDelivery.current;
@@ -338,7 +344,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       const replacingSlots = prepared.length === songsRef.current.length && changedSlots.length > 0;
       const next = { ...payload, songs: prepared };
       if (!payload.preview && replacingSlots && changedSlots.length === 1 && payload.replacementsRemaining < statusRef.current.replacementsRemaining) {
-        await presentReplacement(next, changedSlots[0], isCurrent);
+        await presentReplacement(changedSlots[0], () => Promise.resolve(next), isCurrent);
       } else {
         if (changedSlots.length) replacementAnimation.current?.cancel();
         commitState(next, replacingSlots);
@@ -415,24 +421,28 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
     };
   }, [reload, discover, cancel, notice, invalidateBatch, commitSongs, commitState, prepareBatch, presentReplacement, floating, page]);
   const replace = async (song: Song) => {
-    if (statusRef.current.preview || !statusRef.current.replacementEnabled || statusRef.current.replacementsRemaining < 1
+    if (song.mysteryMode || statusRef.current.preview || !statusRef.current.replacementEnabled || statusRef.current.replacementsRemaining < 1
       || replacingRef.current !== null || replacementAnimation.current || playingRef.current || loadingRef.current || cancellingRef.current
       || !songsRef.current.includes(song) || (floating ? !motion.current!.visible : page.current !== "discover")) return;
     const index = songsRef.current.indexOf(song);
     const request = discoveryRequest.current;
+    const isCurrent = () => request === discoveryRequest.current && !cancellingRef.current;
     const epoch = statusRef.current.batchEpoch;
     ++stateDelivery.current;
     replacingRef.current = index;
     setReplacing(index);
     try {
-      const next = await replaceDiscoverySong(songArgs(song), epoch);
-      const batch = await prepareBatch(next.songs);
-      await presentReplacement({ ...next, songs: batch }, index, () => request === discoveryRequest.current && !cancellingRef.current);
+      await presentReplacement(index, async () => {
+        const next = await replaceDiscoverySong(songArgs(song), epoch);
+        return isCurrent() ? { ...next, songs: await prepareBatch(next.songs) } : next;
+      }, isCurrent);
     } catch (error) {
       if (request === discoveryRequest.current) notice(errorText(error), true);
     } finally {
-      replacingRef.current = null;
-      setReplacing(null);
+      if (request === discoveryRequest.current) {
+        replacingRef.current = null;
+        setReplacing(null);
+      }
     }
   };
   const play = async (song: Song) => {

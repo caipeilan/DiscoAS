@@ -487,7 +487,7 @@ export const translations: Record<string, [string, string]> = {
   "发现信息条大小": ["發現資訊條大小", "Discovery status bar size"],
   "发现界面预览": ["發現介面預覽", "Preview discovery layout"],
   "替换歌曲": ["替換歌曲", "Replace track"],
-  "替换神秘歌曲": ["替換神秘歌曲", "Replace mystery track"],
+  "神秘歌曲不能替换": ["神秘歌曲不能替換", "Mystery tracks cannot be replaced"],
   "替换 {p0}": ["替換 {p0}", "Replace {p0}"],
   "退出预览": ["退出預覽", "Exit preview"],
   "当前卡池剩{p0}首": ["目前卡池剩{p0}首", "{p0} tracks remaining in the pool"],

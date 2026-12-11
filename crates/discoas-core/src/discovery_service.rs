@@ -760,6 +760,9 @@ impl DiscoveryService {
             .iter()
             .position(|song| matches_identity(song, args))
             .ok_or("歌曲来源已改变，请重新发现歌曲")?;
+        if current[index].mystery_mode {
+            return Err("神秘歌曲不能替换".into());
+        }
         let SamplingInputs {
             snapshot,
             mut excluded,
@@ -777,7 +780,6 @@ impl DiscoveryService {
                 .map_err(|_| "没有可替换的歌曲".to_string())?
                 .songs
                 .remove(0);
-        candidate.mystery_mode = current[index].mystery_mode;
         let source_index = snapshot.assign_source(&mut candidate);
         Ok(ReplacementTicket {
             epoch,
@@ -2745,7 +2747,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn replacements_preserve_slots_and_mystery_and_allow_replacing_the_replacement() {
+    async fn replacements_reject_mystery_and_preserve_the_other_slot() {
         let fixture = Fixture::new();
         fixture.settings(false);
         fixture.source_many(8);
@@ -2757,18 +2759,30 @@ mod tests {
             .record_discovery_displayed(&identities(&original.songs))
             .await
             .unwrap();
-        let first = replace(&service, &cache, 1).await;
-        assert_eq!(first.songs[0], original.songs[0]);
-        assert!(first.songs[1].mystery_mode);
-        assert_eq!(first.songs[1].title, "???");
+        assert!(original.songs[1].mystery_mode);
+        {
+            let args = identities(&original.songs).remove(1);
+            let guard = cache.operation.lock().await;
+            let result = service
+                .replacement_ticket_in_operation(&args, original.state.batch_epoch, &guard)
+                .await;
+            assert_eq!(result.err().as_deref(), Some("神秘歌曲不能替换"));
+            let unchanged = service.get_state().await.unwrap();
+            assert_eq!(unchanged.songs, original.songs);
+            assert_eq!(unchanged.replacements_remaining, 2);
+        }
+        let first = replace(&service, &cache, 0).await;
+        assert_eq!(first.songs[1], original.songs[1]);
+        assert!(!first.songs[0].mystery_mode);
         assert_eq!(first.replacements_remaining, 1);
         service
             .record_discovery_displayed(&identities(&first.songs))
             .await
             .unwrap();
-        let second = replace(&service, &cache, 1).await;
-        assert_ne!(second.songs[1].song_id, first.songs[1].song_id);
-        assert_ne!(second.songs[1].song_id, original.songs[1].song_id);
+        let second = replace(&service, &cache, 0).await;
+        assert_eq!(second.songs[1], original.songs[1]);
+        assert_ne!(second.songs[0].song_id, first.songs[0].song_id);
+        assert_ne!(second.songs[0].song_id, original.songs[0].song_id);
         assert_eq!(second.replacements_remaining, 0);
         service.cancel().await.unwrap();
         assert_eq!(
