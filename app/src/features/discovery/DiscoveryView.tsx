@@ -180,6 +180,7 @@ export function DiscoveryView({ state, grid, status, loading, entering, songErro
                   </span>
                 </button>}
                 <div className="song-card-back" aria-hidden="true">
+                  <span className="card-back-art" />
                   <img src={appLogo} alt="" draggable={false} />
                 </div>
               </div>

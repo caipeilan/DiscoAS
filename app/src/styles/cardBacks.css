@@ -1,0 +1,27 @@
+:root { --card-back-art: url("../assets/skins/card-backs/classic-light.svg"); }
+:root[data-theme="dark"] { --card-back-art: url("../assets/skins/card-backs/classic-dark.svg"); }
+
+:root[data-skin="curry-udon"] { --card-back-art: url("../assets/skins/card-backs/curry-udon-light.svg"); }
+:root[data-skin="curry-udon"][data-theme="dark"] { --card-back-art: url("../assets/skins/card-backs/curry-udon-dark.svg"); }
+
+:root[data-skin="indigestion"] { --card-back-art: url("../assets/skins/card-backs/indigestion-light.svg"); }
+:root[data-skin="indigestion"][data-theme="dark"] { --card-back-art: url("../assets/skins/card-backs/indigestion-dark.svg"); }
+:root[data-skin="indigestion"] .hand-discovery-back { --card-back-art: url("../assets/skins/card-backs/indigestion-mini-light.svg"); }
+:root[data-skin="indigestion"][data-theme="dark"] .hand-discovery-back { --card-back-art: url("../assets/skins/card-backs/indigestion-mini-dark.svg"); }
+
+:root[data-skin="moonlight-debussy"] { --card-back-art: url("../assets/skins/card-backs/moonlight-debussy-light.svg"); }
+:root[data-skin="moonlight-debussy"][data-theme="dark"] { --card-back-art: url("../assets/skins/card-backs/moonlight-debussy-dark.svg"); }
+
+:root[data-skin="avogado6"] { --card-back-art: url("../assets/skins/card-backs/avogado6-light.svg"); }
+:root[data-skin="avogado6"][data-theme="dark"] { --card-back-art: url("../assets/skins/card-backs/avogado6-dark.svg"); }
+
+.card-back-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--card-back-art) center / 100% 100% no-repeat;
+}
+
+.card-back-art + img { position: relative; z-index: 1; }

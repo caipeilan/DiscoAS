@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 280" preserveAspectRatio="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M0 0H200V26L0 91Z" fill="#354c60" opacity="0.95"/>
+  <path d="M0 0H158L0 52Z" fill="#70c8ed" opacity="0.19"/>
+  <path d="M0 253L200 189V280H0Z" fill="#354c60" opacity="0.78"/>
+  <path d="M52 280L200 229V280Z" fill="#8ab5ba" opacity="0.23"/>
+</svg>
