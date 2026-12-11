@@ -30,6 +30,8 @@
   --avogado-stroke: #ac8047;
   --avogado-card-hover: #eee5d3;
   --avogado-card-outline: #a19a8c;
+  --avogado-surface-radius: 11px;
+  --avogado-control-radius: 5px;
   --card-background: var(--surface);
   --card-background-hover: var(--surface);
   --card-border: var(--accent-focus);
@@ -82,7 +84,7 @@
   --preview-selected: #ebe6da;
   --preview-accent: #ac8047;
   --preview-ink: #292b28;
-  border-radius: 0;
+  border-radius: 5px;
 }
 
 :root[data-theme="dark"] .skin-thumbnail[data-skin-preview="avogado6"] {
@@ -95,16 +97,22 @@
 }
 
 :root[data-skin="avogado6"] :is(
-  .main-window, .window-controls button, .nav-item, .settings-subitem, .skin-option,
+  .window-controls button, .nav-item, .settings-subitem, .skin-option,
   .button, .icon-button, .select-trigger, .search-field input, .input,
-  .active-source, .active-source > .cover, .discover-launch,
-  .library-list .playlist-row, .playlist-row > .cover,
-  .hand-card-face, .hand-art, .hand-art > .cover, .hand-playback, .hand-dock-rail, .hand-playlist-panel, .tray-menu-panel
+  .active-source > .cover, .discover-launch, .library-list .playlist-row, .playlist-row > .cover,
+  .hand-art, .hand-art > .cover
 ) {
-  border-radius: 0;
+  border-radius: var(--avogado-control-radius);
 }
 
-:root[data-skin="avogado6"] .hand-card::after { border-radius: 0; }
+:root[data-skin="avogado6"] :is(
+  .main-window, .active-source, .hand-card-face, .hand-playback, .hand-dock-rail, .hand-playlist-panel, .tray-menu-panel
+) {
+  border-radius: var(--avogado-surface-radius);
+}
+
+:root[data-skin="avogado6"] .hand-card::after,
+:root[data-skin="avogado6"] .hand-auto-lock { border-radius: calc(var(--avogado-surface-radius) * var(--hand-base-scale, 1)); }
 :root[data-skin="avogado6"] .window-titlebar { background: var(--surface); }
 
 :root[data-skin="avogado6"] .brand { flex-wrap: nowrap; }
@@ -156,7 +164,7 @@
   --discovery-card-outline: var(--avogado-card-outline);
   --discovery-keyboard-shadow: none;
   --shadow-floating: none;
-  border-radius: calc(9px * var(--card-scale, 1));
+  border-radius: calc(var(--avogado-surface-radius) * var(--card-scale, 1));
 }
 
 :root[data-skin="avogado6"] .floating-content .discovery-body :is(
@@ -168,7 +176,7 @@
   background: var(--avogado-card-hover);
   border-color: var(--avogado-card-outline);
 }
-:root[data-skin="avogado6"] .floating-content .discovery-body :is(.overlay-message, .discovery-empty) { border-radius: 0; }
+:root[data-skin="avogado6"] .floating-content .discovery-body :is(.overlay-message, .discovery-empty) { border-radius: var(--avogado-surface-radius); }
 
 :root[data-skin="avogado6"] .floating-content .discovery-body .song-art::before,
 :root[data-skin="avogado6"] .floating-content .discovery-body .song-art::after {
@@ -185,8 +193,9 @@
 }
 :root[data-skin="avogado6"] .floating-content .discovery-body .song-art::after {
   --avogado-stroke-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 175 5' preserveAspectRatio='none'%3E%3Cpath d='M0 4C51 3 98 3.5 134 2.8 151 2.5 165 1.7 175 0 169 3.4 155 5 134 5 96 5 46 4.6 0 4Z'/%3E%3C/svg%3E");
+  inset-inline: calc(-9px * var(--card-scale, 1)) calc(-15px * var(--card-scale, 1));
   inset-block-start: calc(100% + 1px * var(--card-scale, 1));
-  block-size: calc(5px * var(--card-scale, 1));
+  block-size: calc(8px * var(--card-scale, 1));
   background: var(--avogado-stroke);
   opacity: var(--discovery-card-decoration-opacity, 0);
   -webkit-mask: var(--avogado-stroke-mask) center / 100% 100% no-repeat;

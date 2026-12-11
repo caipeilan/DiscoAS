@@ -42,7 +42,7 @@ export function HistoryView() {
   return <>
     <header ref={topbar} className="page-header history-topbar">
       <div className="history-heading">
-        <h1 id="history-title">{t("发现记录")}</h1>
+        <h1 id="history-title">{t("发现历史")}</h1>
         {!loading && <span className="history-total">{t("{p0} 条记录", { p0: entries.length.toLocaleString(currentLocale()) })}</span>}
       </div>
       <button className="button secondary compact delete-action" disabled={loading || mutating || !entries.length || !!confirming}
@@ -56,9 +56,9 @@ export function HistoryView() {
     <section className="history-page" aria-labelledby="history-title" aria-busy={loading || mutating}>
       <fieldset className="history-controls" disabled={mutating || loading || !!confirming}>
         <div className="history-toolbar">
-          <label className="search-field history-search"><Icon name="search" size={17} /><input aria-label={t("搜索发现记录")}
+          <label className="search-field history-search"><Icon name="search" size={17} /><input aria-label={t("搜索发现历史")}
             placeholder={t("搜索歌名、歌手、平台或 ID")} value={query} onChange={(event) => history.changeQuery(event.target.value)} /></label>
-          <div className="segmented history-filters" role="group" aria-label={t("发现记录")}>
+          <div className="segmented history-filters" role="group" aria-label={t("发现历史")}>
             <button type="button" aria-pressed={filter === "all"} className={filter === "all" ? "selected" : ""} onClick={() => history.changeFilter("all")}>{t("全部记录")}</button>
             <button type="button" aria-pressed={filter === "discovered"} className={filter === "discovered" ? "selected" : ""} onClick={() => history.changeFilter("discovered")}>{t("已入选")}</button>
             <button type="button" aria-pressed={filter === "selected"} className={filter === "selected" ? "selected" : ""} onClick={() => history.changeFilter("selected")}>{t("已选择")}</button>
@@ -82,7 +82,7 @@ export function HistoryView() {
       </fieldset>
       {error && <p className="form-error history-message" role="alert">{error}</p>}
       {repairing && <p className="history-message" role="status"><Icon name="refresh" size={14} className="spin" />{t("正在补全旧记录的信息")}</p>}
-      <ol className="history-records" ref={list} tabIndex={-1} aria-label={t("发现记录")} data-empty={loading || !rows.length || undefined}>{!loading && rows.map((entry) => {
+      <ol className="history-records" ref={list} tabIndex={-1} aria-label={t("发现历史")} data-empty={loading || !rows.length || undefined}>{!loading && rows.map((entry) => {
         const identity = historyIdentity(entry);
         const key = historyKey(entry);
         const cover = covers.get(historyCoverKey(entry));

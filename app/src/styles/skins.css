@@ -412,7 +412,7 @@
 }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .import-link-field > input:focus {
   border-image-source: var(--skin-frame-accent);
-  outline: none;
+  border-color: transparent;
 }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .import-dialog-scroll {
   margin: var(--skin-frame-width);
@@ -470,6 +470,7 @@
 )) { position: relative; }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
+  :where([data-skin="indigestion"] .discovery-body) .song-card-back,
   .discovery-status-bar, .discovery-heading > .icon-button, .hand-card-face, .hand-discard,
   .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error, .tray-menu-panel, .toast,
   .inline-feedback, .settings-validation, .onboarding-card, .onboarding-panel, .skin-option,
@@ -485,6 +486,7 @@
 }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
+  :where([data-skin="indigestion"] .discovery-body) .song-card-back,
   .discovery-status-bar, .discovery-heading > .icon-button, .hand-card-face, .hand-discard,
   .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error, .tray-menu-panel, .toast,
   .inline-feedback, .settings-validation, .onboarding-card, .onboarding-panel, .skin-option,
@@ -505,6 +507,7 @@
 }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .number-field, .song-card, .song-replace-button,
+  :where([data-skin="indigestion"] .discovery-body) .song-card-back,
   .discovery-status-bar, .discovery-heading > .icon-button, .hand-card-face, .hand-discard,
   .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error, .tray-menu-panel, .toast,
   .inline-feedback, .settings-validation, .onboarding-card, .onboarding-panel, .skin-option,
@@ -523,6 +526,14 @@
   background: var(--skin-ink, var(--control-border));
   -webkit-mask-box-image: var(--skin-ink-mask) var(--skin-slice) / var(--skin-frame-width, var(--skin-control-width)) / 0 round;
 }
+/* Let the paper mask determine the visible edge beneath the graphite. */
+:root[data-skin="indigestion"][data-theme] .floating-content .discovery-body .song-card { background-clip: content-box; }
+:root[data-skin="indigestion"][data-theme] .floating-content .discovery-body .song-card-back { background-color: transparent; }
+:root[data-skin="indigestion"][data-theme] .floating-content .discovery-body :is(.song-card, .song-card-back)::before {
+  inset: calc(-1px - var(--skin-frame-outset) + .75px * var(--card-scale, 1));
+}
+:root[data-skin="indigestion"][data-theme] .floating-content .discovery-body .song-card-back::before { background: var(--surface); }
+
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(.main-window, .hand-card-face, .hand-dock, .history-records) { overflow: visible; }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .hand-dock-rail { padding: 0; }
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] .sidebar nav { gap: 8px; }

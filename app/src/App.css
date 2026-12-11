@@ -391,6 +391,7 @@ a {
 .import-recognition > svg { color: var(--accent-text); }
 .import-kinds { margin-bottom: 16px; }
 .import-link-field input { font-size: calc(13px * var(--font-scale, 1)); padding: 10px 12px; }
+.import-dialog .import-link-field > input:focus { outline: none; border-color: var(--accent-focus); }
 .library-toolbar {
   display: flex;
   align-items: center;

@@ -8,6 +8,8 @@
 .floating-content .discovery-body { justify-content: center; }
 .floating-content .discovery-body > .song-grid {
   flex: 0 1 auto;
+  /* Perspective can briefly overflow the grid during a flip. Keep the card slots centered. */
+  scrollbar-gutter: stable both-edges;
   padding-block-end: min(30px, calc(22px * var(--card-scale, 1)));
 }
 :root .discovery-body :is(.song-card, .song-card-back) {
@@ -19,7 +21,7 @@
 :root .discovery-body .song-card {
   user-select: none;
   color: var(--card-font-color, var(--text));
-  background: var(--card-background, var(--surface));
+  background-color: var(--card-background, var(--surface));
   transition: transform 180ms var(--ease-out), background 180ms, border-color 180ms, box-shadow 180ms;
 }
 :root .floating-content .discovery-body :is(.song-card, .song-card-back) { border-radius: calc(12px * var(--card-scale, 1)); border-color: var(--discovery-card-outline, transparent); box-shadow: var(--shadow-floating); }
@@ -56,7 +58,7 @@
 :root .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled),
 :root .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) {
   transform: translateY(-4px);
-  background: var(--card-background-hover, var(--surface-subtle));
+  background-color: var(--card-background-hover, var(--surface-subtle));
 }
 :root .discovery-body[data-input-mode="pointer"] .song-card-slot:hover .song-card:not(:disabled) { border-color: var(--control-border); box-shadow: var(--shadow-floating); }
 :root .discovery-body[data-input-mode="keyboard"] .song-card.keyboard-selected:not(:disabled) {
@@ -112,12 +114,12 @@
 :root .discovery-body .song-card-slot[data-flipping] > .song-replace-button { visibility: hidden; }
 :root .discovery-body[data-preview="true"] .song-card { opacity: .25; transition: opacity 180ms, transform 180ms var(--ease-out), box-shadow 180ms; }
 :root .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot:hover:not([data-preview-hover="true"]) .song-card:not(:disabled) {
-  transform: none; background: var(--card-background, var(--surface)); border-color: var(--border); box-shadow: var(--shadow-small);
+  transform: none; background-color: var(--card-background, var(--surface)); border-color: var(--border); box-shadow: var(--shadow-small);
 }
 :root .floating-content .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot:hover:not([data-preview-hover="true"]) .song-card:not(:disabled) { border-color: var(--discovery-card-outline, transparent); box-shadow: var(--shadow-floating); }
 :root .discovery-body[data-preview="true"] .song-card-slot[data-preview-hover="true"] .song-card { opacity: 1; }
 :root .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot[data-preview-hover="true"] .song-card {
-  transform: translateY(-4px); background: var(--card-background-hover, var(--surface-subtle)); border-color: var(--control-border); box-shadow: var(--shadow-floating);
+  transform: translateY(-4px); background-color: var(--card-background-hover, var(--surface-subtle)); border-color: var(--control-border); box-shadow: var(--shadow-floating);
 }
 :root .floating-content .discovery-body[data-preview="true"][data-input-mode="pointer"] .song-card-slot[data-preview-hover="true"] .song-card { transform: translateY(calc(-6px * var(--card-scale, 1))); border-color: var(--discovery-card-outline, transparent); }
 :root .discovery-body .song-card-slot[data-replacing] .song-card:disabled,

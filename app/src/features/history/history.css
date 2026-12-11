@@ -11,10 +11,12 @@
 .history-search { flex: 1 1 235px; width: auto; max-width: none; }
 .history-filters { width: auto; max-width: 100%; }
 .history-filters button { padding: 5px 10px; white-space: nowrap; }
-.history-selection { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--border); font-size: calc(11px * var(--font-scale, 1)); }
+.history-selection { display: flex; align-items: center; gap: clamp(6px, 2cqi, 12px); padding: 10px 0; border-top: 1px solid var(--border); font-size: calc(11px * var(--font-scale, 1)); }
 .history-selection label, .history-row-status label { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
-.history-batch-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; }
-.history-batch-actions .custom-select { width: 130px; }
+.history-selected-count { white-space: nowrap; }
+.history-batch-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; min-width: 0; }
+.history-batch-actions .custom-select { width: calc(130px * var(--font-scale, 1)); min-width: 0; }
+.history-batch-actions .button { flex-shrink: 0; white-space: nowrap; }
 .history-records { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .history-records li { display: grid; grid-template-columns: auto 48px minmax(0, 1fr) auto 28px; gap: 12px; align-items: center; padding: 12px 14px; background: var(--surface); border-bottom: 1px solid var(--border); transition: background 140ms ease; }
 .history-records li:last-child { border-bottom: 0; }
@@ -42,8 +44,6 @@
   .history-row-status { grid-column: 3; flex-direction: row; flex-wrap: wrap; gap: 12px; }
   .history-delete { grid-column: 4; grid-row: 1 / span 2; }
   .history-record-content .row-meta { flex-wrap: wrap; gap: 4px 8px; }
-  .history-selected-count { margin-left: auto; }
-  .history-batch-actions { flex-basis: 100%; justify-content: flex-end; }
 }
 @container (max-width: 340px) {
   .history-filters { width: 100%; }

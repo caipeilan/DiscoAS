@@ -28,7 +28,7 @@ export function Sidebar({ page, playlistCount, navigate, version, showLogin, set
         {(
           [
             ["library", t("歌单")],
-            ["history", t("发现记录")],
+            ["history", t("发现历史")],
             ["login", t("登录")],
             ["settings", t("设置")],
             ["console", t("控制台")],
