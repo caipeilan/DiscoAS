@@ -1,5 +1,8 @@
 export type OverlayPhase = "closed" | "opening" | "open" | "closing";
 
+// Quadratic progress (2t - t²) makes angular velocity decrease linearly.
+export const cardFlipEasing = "cubic-bezier(0.3333333333, 0.6666666667, 0.6666666667, 1)";
+
 // A later open/close must always win over an animation that is still finishing.
 export class OverlayMotion {
   private revision = 0;

@@ -147,7 +147,7 @@
 .hand-discovery .hand-card-face > span, .hand-discovery .hand-release-label { color: var(--hand-glass-text); }
 .hand-discovery .hand-card-face > strong, .hand-discovery .hand-card-face > span, .hand-discovery .hand-release-label { -webkit-text-stroke: calc(var(--hand-glass-outline, 1px) * var(--font-scale, 1)) var(--hand-glass-outline-color); paint-order: stroke fill; }
 .hand-discovery .hand-release-label svg { color: var(--text-secondary); }
-.hand-discovery .hand-flip { transition: transform 340ms cubic-bezier(.25,.8,.25,1); }
+.hand-discovery .hand-flip { transition: transform 340ms var(--card-flip-easing); }
 .hand-discovery.hand-refreshing .hand-flip { transform: rotateY(180deg); }
 .hand-discovery-back .hand-card-face { justify-content: center; align-items: center; }
 .hand-discovery-back img { width: 78px; height: 78px; opacity: .65; }
@@ -194,4 +194,11 @@
   from { transform: translate(-50%, -50%) translate(var(--hand-x), var(--hand-y)) rotate(var(--hand-angle)) scale(var(--hand-card-scale)); opacity: 1; }
   to { transform: translate(-50%, -50%) translate(var(--hand-x), calc(var(--hand-y) + 14px)) rotate(var(--hand-angle)) scale(calc(var(--hand-card-scale) * .65)); opacity: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .hand-card, .hand-card::after, .hand-card-face, .hand-auto-next-label, .hand-toolbar, .hand-dock-actions, .hand-dock-logo img, .hand-flip, .hand-intake-boundary, .hand-auto-lock, .hand-auto-lock svg { transition-duration: 0ms; transition-delay: 0ms; } .hand-flying, .hand-card.hand-discarding, .hand-card.hand-refill { animation-duration: 0ms; animation-delay: 0ms; } }
+@media (prefers-reduced-motion: reduce) {
+  .hand-card, .hand-card::after, .hand-card-face, .hand-auto-next-label, .hand-toolbar, .hand-dock-actions, .hand-dock-logo img,
+  .hand-flip, .hand-discovery .hand-flip, .hand-intake-boundary, .hand-auto-lock, .hand-auto-lock svg {
+    transition-duration: 0ms;
+    transition-delay: 0ms;
+  }
+  .hand-flying, .hand-card.hand-discarding, .hand-card.hand-refill { animation-duration: 0ms; animation-delay: 0ms; }
+}

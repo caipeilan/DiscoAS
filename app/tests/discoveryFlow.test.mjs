@@ -10,6 +10,10 @@ const songDataSource = ts.transpileModule(fs.readFileSync(
   new URL("../src/features/discovery/songData.ts", import.meta.url), "utf8",
 ), { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext } }).outputText;
 const songData = await import(`data:text/javascript;base64,${Buffer.from(songDataSource).toString("base64")}`);
+const motionSource = ts.transpileModule(fs.readFileSync(
+  new URL("../src/overlayMotion.ts", import.meta.url), "utf8",
+), { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext } }).outputText;
+const { cardFlipEasing } = await import(`data:text/javascript;base64,${Buffer.from(motionSource).toString("base64")}`);
 const deferred = () => {
   let resolve;
   const promise = new Promise((done) => { resolve = done; });
@@ -99,6 +103,7 @@ function controller({ deferredPlayback = false, deferredReplacement = false, def
     listenPreviewClosed: (handler) => bridge.onDesktopEvent("preview-closed", handler),
   };
   const environment = {
+    cardFlipEasing,
     React, bridge, songData, flushSync: (commit) => commit(),
     OverlayMotion: class {
       visible = false; revision = 0;
@@ -237,14 +242,16 @@ test("discovery entrance waits for the card backs and covers, then records only 
   for (const [coversFirst, cancelDuringTurn] of [[true, false], [false, false], [true, true]]) {
     const faded = deferred(), turned = deferred();
     const animations = [];
+    const turnTimings = [];
     const entranceGrid = {
       animate(frames) {
         animations.push(frames);
         return { finished: faded.promise, cancel: faded.resolve };
       },
       querySelectorAll: () => [{
-        animate(frames) {
+        animate(frames, timing) {
           animations.push(frames);
+          turnTimings.push(timing);
           return { finished: turned.promise, cancel: turned.resolve };
         },
       }],
@@ -263,6 +270,7 @@ test("discovery entrance waits for the card backs and covers, then records only 
     (coversFirst ? faded : harness.ready).resolve();
     await new Promise(setImmediate);
     assert.deepEqual(animations[1], [{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }]);
+    assert.deepEqual(turnTimings, [{ duration: 300, easing: cardFlipEasing, fill: "both" }]);
     const inFlight = render();
     assert.equal(inFlight.loading, true);
     await inFlight.play(inFlight.songs[0]);
@@ -328,10 +336,13 @@ test("a cover-ready replacement commits behind the card back and locks input unt
   const started = deferred();
   const turned = deferred();
   const revealed = deferred();
-  const animation = { finished: turned.promise, reverse() { this.finished = revealed.promise; }, cancel() {} };
-  const harness = controller({ deferredReplacement: true, cardFace: { animate: (frames) => {
-    started.resolve(frames);
-    return animation;
+  const turns = [];
+  const cancelled = [];
+  const harness = controller({ deferredReplacement: true, cardFace: { animate(frames, timing) {
+    const index = turns.length;
+    turns.push({ frames, timing });
+    if (index === 0) started.resolve();
+    return { finished: (index === 0 ? turned : revealed).promise, cancel: () => cancelled.push(index) };
   } } });
   const render = await harness.mount();
   harness.ready.resolve();
@@ -345,10 +356,16 @@ test("a cover-ready replacement commits behind the card back and locks input unt
   assert.equal(render().songs[0].songId, "track-1");
   assert.equal(render().status.replacementsRemaining, 1);
   harness.replacement.resolve();
-  assert.deepEqual(await started.promise, [{ transform: "rotateY(0deg)" }, { transform: "rotateY(180deg)" }]);
+  await started.promise;
   assert.equal(render().songs[0].songId, "track-1");
   turned.resolve();
   await pending;
+  const timing = { duration: 180, easing: cardFlipEasing, fill: "both" };
+  assert.deepEqual(turns, [
+    { frames: [{ transform: "rotateY(0deg)" }, { transform: "rotateY(180deg)" }], timing },
+    { frames: [{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }], timing },
+  ]);
+  assert.deepEqual(cancelled, [0]);
   const replaced = render();
   assert.equal(replaced.songs[0].songId, "track-2");
   assert.equal(replaced.status.replacementsRemaining, 0);
@@ -362,6 +379,7 @@ test("a cover-ready replacement commits behind the card back and locks input unt
   revealed.resolve();
   await revealed.promise;
   assert.equal(render().flipping, null);
+  assert.deepEqual(cancelled, [0, 1]);
 });
 
 test("failed replacements retain cards and their remaining allowance", async () => {
@@ -397,9 +415,9 @@ test("closing while a card turns cancels the animation and leaves the unseen rep
   const animation = {
     finished: new Promise((_, reject) => { rejectTurn = reject; }),
     cancel() { rejectTurn(new Error("Cancelled")); },
-    reverse() { assert.fail("cancelled card must not reveal"); },
   };
-  const harness = controller({ cardFace: { animate: () => { started.resolve(); return animation; } } });
+  let turns = 0;
+  const harness = controller({ cardFace: { animate: () => { turns++; started.resolve(); return animation; } } });
   const render = await harness.mount();
   harness.ready.resolve();
   await render().discover();
@@ -408,9 +426,40 @@ test("closing while a card turns cancels the animation and leaves the unseen rep
   await started.promise;
   await displayed.cancel();
   await pending;
+  assert.equal(turns, 1);
   assert.equal(render().flipping, null);
   assert.equal(render().songs.length, 0);
   assert.equal(harness.calls.filter((call) => call.name === "record_discovery_displayed").length, 1);
+});
+
+test("closing during the return cancels the active turn and allows rediscovery", async () => {
+  const started = deferred();
+  const turned = deferred();
+  let rejectReturn;
+  const returning = new Promise((_, reject) => { rejectReturn = reject; });
+  let turns = 0;
+  let returnCancelled = false;
+  const harness = controller({ cardFace: { animate() {
+    if (turns++ === 0) {
+      started.resolve();
+      return { finished: turned.promise, cancel() {} };
+    }
+    return { finished: returning, cancel() { returnCancelled = true; rejectReturn(new Error("Cancelled")); } };
+  } } });
+  const render = await harness.mount();
+  harness.ready.resolve();
+  await render().discover();
+  const displayed = render();
+  const pending = displayed.replace(displayed.songs[0]);
+  await started.promise;
+  turned.resolve();
+  await pending;
+  assert.equal(render().flipping, 0);
+  await render().cancel();
+  assert.equal(returnCancelled, true);
+  assert.equal(render().flipping, null);
+  await render().discover();
+  assert.equal(render().songs.length, 1);
 });
 
 test("preview cards never play, replace, acknowledge history or cancel a real batch", async () => {

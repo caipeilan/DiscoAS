@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 import { Cover } from "../../components/Cover";
 import { Icon } from "../../Icon";
 import { appLogo } from "../../assets";
+import { cardFlipEasing } from "../../overlayMotion";
 import { groupSettings } from "./handLayout";
 import { HandDock } from "./HandDock";
 import { HandAutoPlayLock } from "./HandAutoPlayLock";
@@ -38,6 +39,7 @@ export function HandWindow() {
   return <div ref={stage} tabIndex={-1} inert={layoutPending} className={`hand-stage hand-${phase}`} data-side={snapshot.settings.side} data-preview={snapshot.preview || undefined}
     data-hidden={hidden || undefined} data-expanded={snapshot.expanded} data-input-mode={inputMode} data-liquid-mode={liquidMode}
     style={{ "--hand-card-height": `${cardSize.height}px`, "--hand-glass-outline": `${snapshot.discoverySettings?.textOutlineWidth ?? 1}px`, width: surface?.width, height: surface?.height,
+      "--card-flip-easing": cardFlipEasing,
       "--hand-glass-filter": glassFilter,
       "--hand-glass-opacity": `${100 - .54 * liquid}%`, "--hand-glass-highlight": `${.7 * liquid}%`,
       transform: surface ? `scale(${surface.scale}) translate(${-surface.left}px, ${-surface.top}px)` : undefined } as CSSProperties}

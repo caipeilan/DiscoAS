@@ -7,6 +7,10 @@ const source = ts.transpileModule(fs.readFileSync(new URL("../src/features/hand/
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
 }).outputText;
 const { animateHandMotion, releaseHandMotion } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const motionSource = ts.transpileModule(fs.readFileSync(new URL("../src/overlayMotion.ts", import.meta.url), "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
+}).outputText;
+const overlayMotion = await import(`data:text/javascript;base64,${Buffer.from(motionSource).toString("base64")}`);
 const hookSource = ts.transpileModule(fs.readFileSync(new URL("../src/features/hand/useHandMotion.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
 }).outputText;
@@ -72,8 +76,8 @@ async function motionHarness({ folded = false, revealed = false, reduced = false
     accepted:{current:7},unfolding:{current:true},arrivalPlayed:{current:0},arrivalMotion:{current:null},arrivalDrawing:{current:null},returning:{current:[]} };
   globalThis.__handMotionTest = { React:{useEffect:f=>effects.push(f),useLayoutEffect:f=>layouts.push(f)},
     bridge:{desktop:true,call:async name=>calls.push(name)},i18n:{errorText:String},bounds:{arrivalDrawingBounds:()=>({})},
-    motion:{animateHandMotion,releaseHandMotion,handRestTransform:"rest"} };
-  const imports = { react:"React","../../services/desktop":"bridge","../../i18n":"i18n","./handDrawingBounds":"bounds","./handMotion":"motion" };
+    motion:{animateHandMotion,releaseHandMotion,handRestTransform:"rest"},overlayMotion };
+  const imports = { react:"React","../../services/desktop":"bridge","../../i18n":"i18n","../../overlayMotion":"overlayMotion","./handDrawingBounds":"bounds","./handMotion":"motion" };
   const compiled = hookSource.replace(/import\s+\{([^}]+)\}\s+from\s+"([^"]+)";/g, (_, names, path) => {
     assert.ok(imports[path]); return `const {${names.replace(/(\w+)\s+as\s+(\w+)/g,"$1: $2")}} = globalThis.__handMotionTest.${imports[path]};`;
   });
@@ -130,6 +134,9 @@ test("arrival highlight waits for its own mystery flip, without waiting for unre
     h.regions.resolve(); h.covers.resolve(); await settle();
     h.frame(); await settle(); h.frame(); await settle();
     assert.equal(h.animations.length,2);
+    assert.deepEqual(h.animations[1].options, {
+      duration: 420, delay: 120, easing: overlayMotion.cardFlipEasing, fill: "backwards",
+    });
     h.animations[0].finish(); await settle();
     assert.equal(h.calls.some(call=>Array.isArray(call)&&call[0]==="ready"),false);
     h.animations[1].finish(); await settle();

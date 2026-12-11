@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect } from "react";
 import type { HandSnapshot } from "../../types";
 import { call, desktop } from "../../services/desktop";
 import { errorText } from "../../i18n";
+import { cardFlipEasing } from "../../overlayMotion";
 import { arrivalDrawingBounds } from "./handDrawingBounds";
 import type { ArrivalReady } from "./handSurface";
 import { animateHandMotion, releaseHandMotion, handRestTransform as restTransform } from "./handMotion";
@@ -69,7 +70,7 @@ export function useHandMotion(context: MotionContext) {
               if (snapshot.cards.find((c) => c.id === snapshot.arrival?.id)?.mysteryRevealed && arrival.animation)
                 arrival.flip = arrival.element.querySelector(".hand-flip")?.animate([
                   { transform: "rotateY(180deg)" }, { transform: "rotateY(90deg)", offset: .5 }, { transform: "rotateY(0deg)" },
-                ], { duration: 420, delay: 120, fill: "backwards" }) ?? null;
+                ], { duration: 420, delay: 120, easing: cardFlipEasing, fill: "backwards" }) ?? null;
               if (!arrival.animation) markArrivalReady(snapshot.arrival?.id ?? "", snapshot.generation);
             }).catch((e) => setError(errorText(e)));
           });

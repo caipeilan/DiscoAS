@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import type { DiscoveryState, DiscoveryStatus, GuiSettings, Song, HandSettings, CollectedHandCard } from "../../types";
 import { call, desktop, discoverBatch, getDiscoveryState, replaceDiscoverySong, endDiscoveryPreview, listenDiscoveryState, listenDiscoveryStatus, listenPreviewPointer, listenPreviewKey, listenPreviewAppearance, listenPreviewClosed, onDesktopEvent, hideCurrentWindow, showCurrentWindow, isCurrentWindowVisible, openPlaybackSettings } from "../../services/desktop";
 import type { DesktopEvents } from "../../services/desktop";
-import { OverlayMotion } from "../../overlayMotion";
+import { cardFlipEasing, OverlayMotion } from "../../overlayMotion";
 import type { OverlayPhase } from "../../overlayMotion";
 import { prepareCovers } from "../../prepareCovers";
 import { defaultMysteryCover } from "../../assets";
@@ -79,26 +79,36 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       commitState(next, true);
       return;
     }
-    const animation = card.animate(
+    const options: KeyframeAnimationOptions = { duration: 180, easing: cardFlipEasing, fill: "both" };
+    const toBack = card.animate(
       [{ transform: "rotateY(0deg)" }, { transform: "rotateY(180deg)" }],
-      { duration: 180, easing: "ease-in-out", fill: "both" },
+      options,
     );
-    replacementAnimation.current = animation;
+    replacementAnimation.current = toBack;
     setFlipping(index);
-    const release = () => {
+    const release = (animation: Animation) => {
       animation.cancel();
       if (replacementAnimation.current === animation) {
         replacementAnimation.current = null;
         setFlipping(null);
       }
     };
-    const atBack = await animation.finished.then(isCurrent, () => false);
-    if (!atBack) { release(); return; }
-    // Paint the new front while the back is still facing the viewer.
-    flushSync(() => commitState(next, true));
-    if (animation.playState === "idle") { release(); return; }
-    animation.reverse();
-    void animation.finished.then(release, release);
+    try {
+      const atBack = await toBack.finished.then(isCurrent, () => false);
+      if (!atBack) return;
+      // Paint the new front while the back is still facing the viewer.
+      flushSync(() => commitState(next, true));
+      if (toBack.playState === "idle") return;
+      const toFront = card.animate(
+        [{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }],
+        options,
+      );
+      replacementAnimation.current = toFront;
+      const finish = () => release(toFront);
+      void toFront.finished.then(finish, finish);
+    } finally {
+      release(toBack);
+    }
   }, [commitState, grid]);
   useEffect(() => () => {
     replacementAnimation.current?.cancel();
@@ -201,7 +211,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
           flushSync(() => commitState({ ...next, songs: batch }));
           const turns = Array.from(surface.querySelectorAll<HTMLElement>(".song-card-flip"), (card) => card.animate(
             [{ transform: "rotateY(180deg)" }, { transform: "rotateY(0deg)" }],
-            { duration: 300, easing: "ease-in-out", fill: "both" },
+            { duration: 300, easing: cardFlipEasing, fill: "both" },
           ));
           entranceAnimations.current = turns;
           await Promise.all(turns.map((turn) => turn.finished.catch(() => {})));
