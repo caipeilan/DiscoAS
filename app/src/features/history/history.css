@@ -7,9 +7,10 @@
 .history-confirmation > div, .history-pagination > div { display: flex; align-items: center; gap: 7px; }
 .history-page { min-width: 0; container-type: inline-size; }
 .history-controls, .history-row-status { border: 0; margin: 0; padding: 0; min-width: 0; }
-.history-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
-.history-search { flex: 1 1 235px; width: auto; max-width: none; }
-.history-filters { width: auto; max-width: 100%; }
+.history-toolbar { display: flex; align-items: stretch; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.history-toolbar > .history-search { flex: 1 1 155px; width: auto; min-width: 0; max-width: none; }
+.history-toolbar .history-search > input { align-self: stretch; height: auto; min-height: 32px; }
+.history-toolbar > .history-filters { width: auto; max-width: 100%; min-height: 32px; margin: 0; }
 .history-filters button { padding: 5px 10px; white-space: nowrap; }
 .history-selection { display: flex; align-items: center; gap: clamp(6px, 2cqi, 12px); padding: 10px 0; border-top: 1px solid var(--border); font-size: calc(11px * var(--font-scale, 1)); }
 .history-selection label, .history-row-status label { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
@@ -46,7 +47,7 @@
   .history-record-content .row-meta { flex-wrap: wrap; gap: 4px 8px; }
 }
 @container (max-width: 340px) {
-  .history-filters { width: 100%; }
+  .history-toolbar > .history-filters { width: 100%; }
   .history-filters button { flex: 1; padding: 5px 6px; }
   .history-records li { grid-template-columns: auto 36px minmax(0, 1fr) 26px; gap: 7px; padding: 10px 8px; }
   .history-cover { width: 36px; height: 36px; }

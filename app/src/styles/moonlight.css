@@ -223,12 +223,12 @@
   outline: 2px solid var(--accent-focus);
   outline-offset: 2px;
 }
-:root[data-skin="moonlight-debussy"] .search-field {
+:root[data-skin="moonlight-debussy"] .library-toolbar .search-field {
   width: 405px;
   max-width: min(405px, 47%);
 }
+:root[data-skin="moonlight-debussy"] .library-toolbar .search-field input { height: 34px; }
 :root[data-skin="moonlight-debussy"] .search-field input {
-  height: 34px;
   border-color: var(--control-border);
   background: var(--surface);
 }
@@ -428,7 +428,7 @@
   :root[data-skin="moonlight-debussy"] .active-source > .cover { width: 50px; height: 50px; }
   :root[data-skin="moonlight-debussy"] .discover-launch { width: 36px; height: 36px; }
   :root[data-skin="moonlight-debussy"] .discover-launch > svg { width: 23px; height: 23px; }
-  :root[data-skin="moonlight-debussy"] .search-field { flex-basis: 100%; max-width: none; }
+  :root[data-skin="moonlight-debussy"] .library-toolbar .search-field { flex-basis: 100%; max-width: none; }
   :root[data-skin="moonlight-debussy"] .playlist-row {
     display: grid;
     grid-template-columns: auto 36px minmax(0, 1fr);
