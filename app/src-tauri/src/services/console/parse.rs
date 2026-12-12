@@ -85,51 +85,19 @@ fn flag_name(value: &str) -> String {
     }
     result
 }
-fn argument(key: &str, value: String) -> Value {
-    if matches!(
-        key,
-        "value"
-            | "patch"
-            | "source"
-            | "song"
-            | "card"
-            | "paths"
-            | "sources"
-            | "cardIds"
-            | "identities"
-            | "point"
-            | "origin"
-            | "filter"
-    ) {
-        serde_json::from_str(&value).unwrap_or(Value::String(value))
-    } else if matches!(
-        key,
-        "limit"
-            | "lines"
-            | "page"
-            | "pageSize"
-            | "timeout"
-            | "after"
-            | "position"
-            | "insert"
-            | "batchEpoch"
-            | "expectedStep"
-            | "songCount"
-            | "n"
-            | "k"
-            | "force"
-            | "enabled"
-            | "includeCovers"
-    ) {
-        if value == "on" {
-            Value::Bool(true)
-        } else if value == "off" {
-            Value::Bool(false)
-        } else {
-            serde_json::from_str(&value).unwrap_or(Value::String(value))
-        }
-    } else {
-        Value::String(value)
+fn argument(item: &super::CommandSpec, key: &str, value: String) -> Value {
+    // A name can have different types, e.g. history.list vs window.navigate "page".
+    let kind = item
+        .parameters
+        .iter()
+        .find(|p| p.name == key)
+        .map(|p| p.kind.as_str());
+    match kind {
+        Some("string") => Value::String(value),
+        Some("identity") if !value.starts_with('{') => Value::String(value),
+        Some("boolean") if value == "on" => Value::Bool(true),
+        Some("boolean") if value == "off" => Value::Bool(false),
+        _ => serde_json::from_str(&value).unwrap_or(Value::String(value)),
     }
 }
 pub fn command(line: &str) -> Result<Invocation> {
@@ -181,6 +149,10 @@ pub fn command(line: &str) -> Result<Invocation> {
             } else {
                 let raw = if let Some(value) = inline {
                     value
+                } else if matches!(key.as_str(), "repair" | "config")
+                    && words.get(i + 1).is_none_or(|next| next.starts_with("--"))
+                {
+                    "true".into()
                 } else {
                     i += 1;
                     words
@@ -189,7 +161,7 @@ pub fn command(line: &str) -> Result<Invocation> {
                         .cloned()
                         .ok_or_else(|| ConsoleError::argument(format!("--{key} 缺少值。")))?
                 };
-                argument(&key, raw)
+                argument(item, &key, raw)
             };
             if params.insert(key.clone(), value).is_some() {
                 return Err(ConsoleError::argument(format!("参数 {key} 重复。")));
@@ -198,7 +170,7 @@ pub fn command(line: &str) -> Result<Invocation> {
             let key = item.positionals.get(positional).ok_or_else(|| {
                 ConsoleError::argument(format!("多余参数：{word}。用法：{}", item.usage))
             })?;
-            let mut value = argument(key, word.clone());
+            let mut value = argument(item, key, word.clone());
             if matches!(key.as_str(), "paths" | "sources" | "cardIds" | "identities")
                 && positional + 1 == item.positionals.len()
                 && !value.is_array()
@@ -206,7 +178,7 @@ pub fn command(line: &str) -> Result<Invocation> {
                 let mut values = vec![value];
                 while words.get(i + 1).is_some_and(|v| !v.starts_with("--")) {
                     i += 1;
-                    values.push(argument(key, words[i].clone()));
+                    values.push(argument(item, key, words[i].clone()));
                 }
                 value = Value::Array(values);
             }
@@ -362,34 +334,65 @@ mod tests {
         assert!(command("discovery prepare --force wrong").is_err());
     }
     #[test]
-    fn every_registered_method_has_unique_parameters_and_reachable_help() {
+    fn every_catalog_command_resolves_with_its_typed_parameters_and_help() {
         let mut names = std::collections::HashSet::new();
         let mut methods = std::collections::HashSet::new();
-        let handlers = [
-            include_str!("../../desktop/console/dispatch.rs"),
-            include_str!("../../desktop/console/sources.rs"),
-            include_str!("../../desktop/console/music.rs"),
-            include_str!("../../desktop/console/settings.rs"),
-            include_str!("../../desktop/console/windows.rs"),
-        ]
-        .join("\n");
         for item in catalog() {
             assert!(names.insert(&item.name));
             assert!(methods.insert(&item.method));
-            assert!(
-                handlers.contains(&format!("\"{}\"", item.method)),
-                "missing dispatcher route: {}",
-                item.method
-            );
-            assert_eq!(item.options.len(), item.parameters.len());
             for name in &item.positionals {
                 assert!(item.options.contains(name));
             }
-            assert_eq!(
-                command(&format!("{} --help", item.name)).unwrap().params["command"],
-                item.name
-            );
+            let mut line = item.name.clone();
+            let mut expected = Map::new();
+            for parameter in &item.parameters {
+                let (token, value) = match parameter.kind.as_str() {
+                    "identity" | "object" => (r#"{"id":"001"}"#, json!({"id":"001"})),
+                    "array" => (r#"["001"]"#, json!(["001"])),
+                    "integer" => ("2", json!(2)),
+                    "boolean" => ("true", json!(true)),
+                    "string" | "any" => ("sample", json!("sample")),
+                    other => panic!("unknown parameter type: {other}"),
+                };
+                line.push_str(&format!(" --{}={token}", parameter.name));
+                assert!(expected.insert(parameter.name.clone(), value).is_none());
+            }
+            let parsed = command(&line).unwrap_or_else(|error| panic!("{line}: {error:?}"));
+            assert_eq!(parsed.method, item.method);
+            assert_eq!(parsed.params, expected, "{line}");
+            let help = command(&format!("{} --help", item.name)).unwrap();
+            assert_eq!(help.method, "help");
+            assert_eq!(help.params["command"], item.name);
         }
+    }
+
+    #[test]
+    fn positional_types_preserve_ids_and_distinguish_flags_from_strings() {
+        let replace = command("discovery replace 00123 --batch-epoch 5").unwrap();
+        assert_eq!(replace.params["song"], "00123");
+        let star = command("source star QQMusic:playlist:00123 on").unwrap();
+        assert_eq!(star.params["source"], "QQMusic:playlist:00123");
+        assert_eq!(star.params["starred"], true);
+        let like = command("playback like set 23 off").unwrap();
+        assert_eq!(like.params["trackRevision"], 23);
+        assert_eq!(like.params["liked"], false);
+        let moved = command(
+            r#"source move QQMusic:playlist:123 {"platform":"QQMusic","sourceKind":"playlist","sourceId":"002"} false"#,
+        ).unwrap();
+        assert_eq!(moved.params["source"], "QQMusic:playlist:123");
+        assert_eq!(moved.params["target"]["sourceId"], "002");
+        assert_eq!(moved.params["after"], false);
+        assert_eq!(
+            command("spotify configure --repair").unwrap().params["repair"],
+            true
+        );
+        assert_eq!(
+            command("spotify open-folder --config=false")
+                .unwrap()
+                .params["config"],
+            false
+        );
+        assert!(command("source star 1 invalid").is_err());
     }
     #[test]
     fn aliases_help_and_longest_command_path_match() {

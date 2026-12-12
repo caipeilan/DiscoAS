@@ -92,8 +92,14 @@ async fn request(module: &str, method: &str, param: Value) -> AppResult<Value> {
         },
         "req": {"module": module, "method": method, "param": param}
     });
+    #[cfg(test)]
+    let endpoint = super::super::TEST_MUSIC_SERVER
+        .try_with(|addr| format!("http://{addr}/cgi-bin/musicu.fcg"))
+        .unwrap_or_else(|_| ENDPOINT.into());
+    #[cfg(not(test))]
+    let endpoint = ENDPOINT;
     let response = CLIENT
-        .post(ENDPOINT)
+        .post(endpoint)
         .json(&body)
         .send()
         .await

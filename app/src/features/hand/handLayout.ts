@@ -128,25 +128,6 @@ export function handIntakeIndex(cards: HandCard[], poses: CardPose[], hand: Hand
   return targets.some(p => Math.abs(x-p.x) < p.width/2+24 && Math.abs(y-p.y) < p.height/2+24) ? insertion() : null;
 }
 
-export function hoverHandIndex(poses: CardPose[], side: HandSettings["side"], x: number, y: number, raised: CardPose | null = null, raisedIndex = -1): number {
-  const contains = (p: CardPose) => {
-    const angle = -p.angle * Math.PI / 180;
-    const dx = x-p.x, dy = y-p.y;
-    const localX = dx*Math.cos(angle)-dy*Math.sin(angle);
-    const localY = dx*Math.sin(angle)+dy*Math.cos(angle);
-    return Math.abs(localX) <= p.width*p.scale/2 && Math.abs(localY) <= p.height*p.scale/2;
-  };
-  const axis = side === "bottom" ? "x" : "y", point = side === "bottom" ? x : y;
-  let nearest = -1, distance = Infinity;
-  poses.forEach((pose, index) => {
-    if (!contains(pose)) return;
-    const next = Math.abs(pose[axis] - point);
-    if (next < distance) { nearest = index; distance = next; }
-  });
-  if (nearest >= 0) return nearest;
-  return raised && contains(raised) ? raisedIndex : -1;
-}
-
 export function hoverGroupedHandIndex(poses: CardPose[], x: number, y: number, raised: CardPose | null, raisedIndex: number): number {
   const contains = (p: CardPose) => {
     const angle = -p.angle*Math.PI/180, dx = x-p.x, dy = y-p.y;

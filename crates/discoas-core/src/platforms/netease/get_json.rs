@@ -55,8 +55,13 @@ fn check_response(data: &Value) -> AppResult<()> {
 }
 
 async fn get_json(path: &str, query: &[(&str, String)]) -> AppResult<Value> {
+    let url = format!("{BASE_URL}{path}");
+    #[cfg(test)]
+    let url = super::super::TEST_MUSIC_SERVER
+        .try_with(|addr| format!("http://{addr}{path}"))
+        .unwrap_or(url);
     let response = CLIENT
-        .get(format!("{BASE_URL}{path}"))
+        .get(url)
         .query(query)
         .send()
         .await

@@ -26,6 +26,12 @@ pub mod track_input;
 mod video;
 pub mod youtube;
 
+// Scoped to the requesting test task, including when several tests run in parallel.
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_MUSIC_SERVER: std::net::SocketAddr;
+}
+
 /// 平台名常量，用于 match 分发。对照旧版各处硬编码的平台字符串。
 pub mod names {
     pub const NETEASE: &str = "NeteaseCloudMusic";

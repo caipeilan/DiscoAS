@@ -5,7 +5,7 @@ import ts from "typescript";
 const source = ts.transpileModule(fs.readFileSync(new URL("../src/features/hand/handLayout.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
 }).outputText;
-const { handCardSize, mergeHandCards, handLayout, hoverHandIndex, canPlayDrag, reorderIndex, reorderCards, groupedHandLayout, reorderHandGroups, handIntakeIndex, hoverGroupedHandIndex } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const { handCardSize, mergeHandCards, handLayout, canPlayDrag, reorderIndex, reorderCards, groupedHandLayout, reorderHandGroups, handIntakeIndex, hoverGroupedHandIndex } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 const dockSource = ts.transpileModule(fs.readFileSync(new URL("../src/features/hand/floatingDock.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
 }).outputText;
@@ -71,8 +71,8 @@ test("bottom fan fits the work area, expands around selection, and keeps hover a
   assert.equal(raised[4].angle, 0);
   assert.ok(raised[4].y < base[4].y);
   assert.ok(raised[3].x < base[3].x && raised[5].x > base[5].x);
-  assert.equal(hoverHandIndex(base, "bottom", base[4].x, base[4].y, raised[4], 4), 4);
-  assert.equal(hoverHandIndex(base, "bottom", -1, -1, raised[4], 4), -1);
+  assert.equal(hoverGroupedHandIndex(base, raised[4].x, raised[4].y, raised[4], 4), 4);
+  assert.equal(hoverGroupedHandIndex(base, -1, -1, raised[4], 4), -1);
 });
 test("side hands mirror tilt and lift inward; drag requires the outward play direction", () => {
   for (const side of ["left", "right"]) {

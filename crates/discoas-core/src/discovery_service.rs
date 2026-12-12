@@ -1639,6 +1639,8 @@ fn play_args(batch: &[SongCardDto]) -> Vec<PlaySongArgs> {
 
 #[cfg(test)]
 mod tests {
+    mod web_details;
+
     use super::*;
     use crate::settings::music_setting::{SourceConfig, MAX_HISTORY_LIMIT};
     use serde_json::json;
@@ -2013,13 +2015,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deep_preload_queue_restores_disk_backed_covers_before_returning_cards() {
+    async fn full_preload_queue_restores_deferred_covers_and_refills_in_order() {
         let fixture = Fixture::new();
         fixture.settings(true);
-        fixture.source_many(24);
+        fixture.source_many(600);
         fixture.configure(|settings| {
-            settings.preload_batch_count = 7;
+            settings.preload_batch_count = 39;
+            settings.normal_song_count = 15;
             settings.mystery_songs_enabled = false;
+            settings.deduplicate_preloaded_batches = true;
         });
         let cache = Cache::new();
         let disk =
@@ -2029,23 +2033,76 @@ mod tests {
         let service = fixture.service(cache.clone());
 
         service.preload().await.unwrap();
-        assert_eq!(cache.batch_count().await, 7);
-        for _ in 0..PRELOADED_COVERS_IN_MEMORY {
-            assert!(cache
-                .pop_batch()
-                .await
-                .unwrap()
-                .iter()
-                .all(|song| song.cover_data_uri.is_some()));
+        let ids =
+            |batch: &[SongCardDto]| batch.iter().map(|s| s.song_id.clone()).collect::<Vec<_>>();
+        let queued = {
+            let batches = cache.song_batches.lock().await;
+            assert_eq!(batches.len(), 39);
+            for (index, batch) in batches.iter().enumerate() {
+                assert_eq!(batch.len(), 15);
+                assert!(batch
+                    .iter()
+                    .all(|s| s.cover_data_uri.is_some() == (index < 5)));
+            }
+            batches.iter().map(|batch| ids(batch)).collect::<Vec<_>>()
+        };
+        assert_eq!(queued.iter().flatten().collect::<HashSet<_>>().len(), 585);
+        for (index, expected) in queued.iter().enumerate() {
+            let batch = service.discover(true).await.unwrap();
+            assert_eq!(&ids(&batch.songs), expected);
+            assert!(batch.songs.iter().all(|song| song.cover_data_uri.is_some()));
+            if index == 0 {
+                assert_eq!(cache.batch_count().await, 38);
+                service.preload().await.unwrap();
+                assert_eq!(cache.batch_count().await, 39);
+            }
+        }
+        assert_eq!(cache.batch_count().await, 1);
+        let last = service.discover(true).await.unwrap();
+        assert_eq!(last.songs.len(), 15);
+        assert!(last.songs.iter().all(|song| song.cover_data_uri.is_some()));
+        assert_eq!(
+            queued
+                .into_iter()
+                .flatten()
+                .chain(ids(&last.songs))
+                .collect::<HashSet<_>>()
+                .len(),
+            600
+        );
+        assert_eq!(cache.batch_count().await, 0);
+        assert!(service.history().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn preload_without_disk_keeps_deep_covers_and_respects_zero() {
+        let fixture = Fixture::new();
+        fixture.settings(true);
+        fixture.source_many(16);
+        fixture.configure(|s| {
+            s.mystery_songs_enabled = false;
+            s.normal_song_count = 2;
+        });
+        let cache = Cache::new();
+        let service = fixture.service(cache.clone());
+        for count in [0, 1, 5, 6] {
+            fixture.configure(|s| s.preload_batch_count = count);
+            service.preload().await.unwrap();
+            assert_eq!(cache.batch_count().await, count as usize);
         }
         assert!(cache
-            .pop_batch()
+            .song_batches
+            .lock()
             .await
-            .unwrap()
             .iter()
-            .all(|song| song.cover_data_uri.is_none()));
-        let batch = service.discover(false).await.unwrap();
-        assert!(batch.songs.iter().all(|song| song.cover_data_uri.is_some()));
+            .flatten()
+            .all(|s| s.cover_data_uri.is_some()));
+        std::fs::remove_file(fixture.0.join("cover.png")).unwrap();
+        for _ in 0..6 {
+            let batch = service.discover(true).await.unwrap();
+            assert_eq!(batch.songs.len(), 2);
+            assert!(batch.songs.iter().all(|song| song.cover_data_uri.is_some()));
+        }
     }
 
     #[tokio::test]

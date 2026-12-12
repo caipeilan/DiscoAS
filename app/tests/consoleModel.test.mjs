@@ -31,14 +31,12 @@ test("async task completion updates only its request and retains failures", () =
   assert.strictEqual(after[1], before[1]); assert.equal(before[0].status, "running");
   assert.equal(appendEntry(Array.from({ length: 200 }, (_, i) => ({ id: String(i) })), { id: "new" })[0].id, "1");
 });
-test("catalogue parameters, positional arguments and required keys agree", () => {
-  assert.equal(new Set(commands.map(c => c.method)).size, commands.length);
+test("console options follow parameter order and card actions require the batch epoch", () => {
   assert.equal(new Set(settings.map(s => s.path)).size, settings.length);
   for (const c of commands) {
     assert.deepEqual(c.options, c.parameters.map(p => p.name));
-    for (const name of c.positionals) assert.ok(c.options.includes(name));
   }
-  for (const method of ["discovery.play", "discovery.replace", "mini.play", "mini.reorder"]) assert.ok(commands.find(c => c.method === method).parameters.find(p => p.name === "batchEpoch").required);
+  for (const method of ["discovery.play", "discovery.replace", "discovery.collect", "mini.replace", "mini.collect", "mini.play", "mini.reorder"]) assert.ok(commands.find(c => c.method === method).parameters.find(p => p.name === "batchEpoch").required);
 });
 
 test("startup prints terminal information without connection secrets", () => {

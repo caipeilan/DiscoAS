@@ -5,13 +5,10 @@ import { Select } from "../../components/Select";
 import { Reveal } from "../../components/Motion";
 import { call } from "../../services/desktop";
 import { t, errorText } from "../../i18n";
-import { AUTO_PLAY_AVAILABLE, supportsAutoPlay } from "./autoHandDetection";
 
 export function HandSettings({ settings, onChange, onDiscoveryChange, gui, onCoverScaleChange }: { settings: Preferences; onChange: (value: HandPreferences) => void; onDiscoveryChange: (value: HandDiscoverySettings) => void; gui: GuiSettings; onCoverScaleChange: (value: number) => void }) {
   const coverScale = gui.playbackCoverScale ?? 1;
   const value = settings.hand;
-  const platform = settings.sources.find(source => source.enabled)?.platform;
-  const autoPlaySupported = supportsAutoPlay(platform);
   // Detection is chosen by the desktop observer from platform capability. The
   // old saved field remains readable but is intentionally not edited here.
   const discovery = settings.handDiscovery;
@@ -26,18 +23,14 @@ export function HandSettings({ settings, onChange, onDiscoveryChange, gui, onCov
       <SettingRow title={t("进入手牌时揭晓神秘歌曲")}><Toggle label={t("进入手牌时揭晓神秘歌曲")} value={value.revealMystery} onChange={(v) => set("revealMystery", v)} /></SettingRow>
       <SettingRow title={t("手牌常驻")}><Toggle label={t("手牌常驻")} value={value.resident} onChange={(v) => set("resident", v)} /></SettingRow>
       <SettingRow title={t("创建手牌")} description={t("开启后，通过输入链接或ID，创建对应曲目的手牌")}><Toggle label={t("创建手牌")} value={value.createCards} onChange={v => set("createCards", v)} /></SettingRow>
-      {AUTO_PLAY_AVAILABLE && <>
       <SettingRow title={t("自动打出手牌（实验）")}>
-        {autoPlaySupported
-          ? <Toggle label={t("自动打出手牌（实验）")} value={value.autoPlayEnabled} onChange={(v) => set("autoPlayEnabled", v)} />
-          : <span>{t("Spotify 暂不支持自动打出手牌")}</span>}
+        <Toggle label={t("自动打出手牌（实验）")} value={value.autoPlayEnabled} onChange={(v) => set("autoPlayEnabled", v)} />
       </SettingRow>
-      {autoPlaySupported && value.autoPlayEnabled && <>
+      {value.autoPlayEnabled && (
         <SettingRow title={t("下一首使用")}><Select label={t("下一首使用")} value={value.autoPlayPosition} options={[
           { value: "first", label: t("手牌的第一张") }, { value: "last", label: t("手牌的最后一张") },
         ]} onChange={(v) => set("autoPlayPosition", v as HandPreferences["autoPlayPosition"])} /></SettingRow>
-      </>}
-      </>}
+      )}
       </Reveal>
       <Reveal open={value.enabled}>
       <SettingRow title={t("手牌上限")}><NumberField label={t("手牌上限")} value={value.capacity} min={1} max={100} suffix={t("张")} onChange={(v) => set("capacity", v)} /></SettingRow>

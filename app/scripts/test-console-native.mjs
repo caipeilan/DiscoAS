@@ -44,6 +44,24 @@ for (const command of expected) {
   assert.ok(help.data.commands.some(c => c.method === command.method));
 }
 checks.push(`${expected.length} command help routes`);
+// Compare text dispatch with structured requests through actual, read-only handlers.
+for (const [command, method, params] of [
+  ["skin get", "skin.get", {}],
+  ["settings get music.preloadBatchCount", "settings.get", { path: "music.preloadBatchCount" }],
+  ["source kinds LocalMusic", "source.kinds", { platform: "LocalMusic" }],
+  ["discovery preferences", "discovery.preferences", {}],
+  ["history list --page 1 --page-size 2", "history.list", { page: 1, pageSize: 2 }],
+]) {
+  const reply = await raw({ command });
+  assert.equal(reply.ok, true, command + " " + JSON.stringify(reply.error));
+  assert.deepEqual(reply.data, await call(method, params), command);
+}
+for (const count of [0, 1, 5, 6, 39]) {
+  const result = await call("settings.validate", { group: "music", patch: { preloadBatchCount: count } });
+  assert.equal(result.settings.preloadBatchCount, count);
+}
+const overflow = await fail("settings.validate", { group: "music", patch: { preloadBatchCount: 40 } });
+assert.match(overflow.message, /0–39/);
 const schema = await call("schema", { command: "source import" });
 assert.equal(schema.commands[0].parameters.find(p => p.name === "input").required, true);
 assert.ok(schema.reply.error.code);
@@ -69,7 +87,11 @@ await fs.writeFile(path.join(tracks, "One.wav"), wav);
 await fs.writeFile(path.join(tracks, "Two.wav"), wav);
 let localSource, subscription;
 try {
-  await call("settings.patch", { group: "music", patch: { normalSongCount: 2, mysterySongsEnabled: false, preloadBatchCount: 0, hand: { enabled: false, autoPlayEnabled: false }, handDiscovery: { enabled: false } } });
+  await call("settings.patch", { group: "music", patch: {
+    normalSongCount: 2, mysterySongsEnabled: false, preloadBatchCount: 0,
+    hand: { enabled: false, autoPlayEnabled: false, shortcut: "", playShortcuts: Array(9).fill("") },
+    handDiscovery: { enabled: false },
+  } });
   // Two concurrent patches must retain both keys.
   await Promise.all([
     call("settings.patch", { group: "gui", patch: { fontSize: 16 } }),
@@ -93,7 +115,13 @@ try {
   await fail("event.poll", { subscriptionId: events.subscriptionId }, "SUBSCRIPTION_NOT_FOUND");
   localSource = (await call("source.list")).find(source => source.platform === "LocalMusic" && source.remark === "Console QA");
   assert.ok(localSource);
-  await call("source.get", { source: identity(localSource) });
+  for (const starred of [true, false]) {
+    const reply = await raw({ command: "source star " + JSON.stringify(identity(localSource)) + " " + starred });
+    assert.equal(reply.ok, true, JSON.stringify(reply.error));
+    const row = await call("source.get", { source: identity(localSource) });
+    assert.equal(row.starred, starred);
+    checks.push("source star " + starred);
+  }
   await call("source.enable", { source: identity(localSource) });
   await call("source.remark", { source: identity(localSource), remark: "Console QA changed" });
   await call("source.refresh", { source: identity(localSource) });
@@ -158,7 +186,9 @@ try {
   await call("hand.clear");
   await call("settings.patch", { group: "music", patch: {
     normalSongCount: originalMusic.normalSongCount, mysterySongsEnabled: originalMusic.mysterySongsEnabled, preloadBatchCount: originalMusic.preloadBatchCount,
-    hand: { enabled: originalMusic.hand.enabled, autoPlayEnabled: false, createCards: originalMusic.hand.createCards }, handDiscovery: { enabled: originalMusic.handDiscovery.enabled },
+    hand: { enabled: originalMusic.hand.enabled, autoPlayEnabled: false, createCards: originalMusic.hand.createCards,
+      shortcut: originalMusic.hand.shortcut, playShortcuts: originalMusic.hand.playShortcuts },
+    handDiscovery: { enabled: originalMusic.handDiscovery.enabled },
   } });
   if (originalSource) await call("source.enable", { source: identity(originalSource) });
   if (localSource) await call("source.remove", { source: identity(localSource) });

@@ -83,7 +83,7 @@ cargo fmt   --manifest-path src-tauri/Cargo.toml -- --check
 | 封面、来源、歌单、历史 | `npm run test:covers`、`test:source`、`test:library`、`test:history` |
 | 缓存设置、磁盘复用与清理 | `npm run test:cache`、`test:preferences`、`test:transport`；核心 `image_cache`、`history`、`core::cache`；桌面 `services::desktop_preferences`、`services::library` |
 | 手牌布局/动画/区域 | `npm run test:hand`，或分开跑 `test:hand:layout`、`test:hand:motion`，以及 `node --test tests/handRegions.test.mjs` |
-| 自动出牌 | `npm run test:auto-hand`、`test:browser`、`test:preferences`，以及手牌动画/区域检查 |
+| 自动出牌 | `npm run test:auto-hand`、`test:settings-layout`、`test:browser`、`test:preferences`，以及手牌动画/区域检查 |
 | 浮窗播放栏与封面大小 | `npm run test:media`、`test:hand`、`test:transport`、`test:preferences`、`test:settings-layout`；桌面 `desktop::media_session` 与 `settings::gui_setting`；原生提示层级、拖动与穿透 |
 | 控制台 | `npm run test:console`；需要本机接口集成时用 `npm run test:console:native` |
 | 使用引导/创建手牌 | `npm run test:onboarding`；核心 `platforms::track_input`、`hand`，桌面 `desktop::onboarding` |
@@ -101,6 +101,8 @@ cargo fmt   --manifest-path src-tauri/Cargo.toml -- --check
 - 控制台生成物必须与代码一致：`node scripts/generate-console-docs.mjs --check`（在 `app/` 执行）。
 - 修改共享流程时，跑受影响的调用方，不只跑单个页面。
 - 样式/动画先做可交互预览或截图确认，再进入打包；浏览器预览不等于原生验收。
+
+控制台回归在 Rust 侧按命令目录验证文本参数解析及帮助入口。运行 `npm run test:console:native -- <隔离目录>` 前，先用 `DISCOAS_TEST_ROOT` 启动独立调试实例，目录必须位于仓库的 `.local-qa/` 下。仅使用可丢弃的数据，关闭 AUTO、清空发现快捷键并开启本机 API。脚本会导入本地音频、修改设置、清空手牌和历史，并在测试期间清空手牌快捷键。
 
 ## 原生 QA
 
@@ -154,7 +156,7 @@ $env:DISCOAS_TEST_ROOT = "D:\some\existing\absolute\dir"
 - 2026-11-14：相关前端测试（设置、主题、布局、控件、消息、手牌、媒体、托盘、控制台、发现、键盘、动画、引导、安装器）、桌面设置测试 7 项、核心测试 268 项通过，原有 15 项核心测试忽略；类型检查、前端构建和控制台文档一致性检查通过。
 - Windows 优化 QA 实例使用独立应用标识、数据目录和 WebView 缓存，在 175% DPI 核验经典/咖喱乌冬面的日夜外观、草稿与放弃、保存后手牌/浮窗同步、普通发现替换及两张本地手牌展示；旧颜色字段逐项比较一致。记录在本地 `.local-qa/skins-20261114/`。
 - 2026-11-15：“消化不良”及两套手绘皮肤的边界修正通过相关前端测试 106 项（最终按修改文件复查的 25 项包含在内）、桌面 GUI 设置测试 7 项、核心测试 268 项，原有 15 项核心测试忽略；类型检查、前端构建及控制台文档一致性检查通过。隔离 Windows 实例在 175% DPI 核验主窗口与设置分组轮廓、皮肤列表滚动、日夜草稿、放弃及保存同步、手牌与播放栏、输入框与弹出选择菜单、夜间托盘、普通发现替换和 Escape 取消；旧四组配色、字体与六项缩放保持。原生截图和检查记录在 `.local-qa/skins-complete-20261114/`；多屏 DPI 与手牌拖动未在本轮复测。
-- 2026-11-15 边缘修正：70 项主题、布局、控件、桌面桥接、手牌、媒体及安装策略检查与 23 项偏好/草稿保存检查通过，类型检查和前端构建通过。开发服务器的 `/tests/fixtures/skin-frame-preview.html` 使用真实样式，对照深浅棋盘背景、日夜、75%–150% 卡牌、正反面、播放/控制栏和主窗口纸边。隔离 Windows 实例在 175% DPI 核验两套皮肤的静止手牌与浮窗、消化不良主窗口无系统绿色边线、经典草稿与放弃恢复、普通发现替换/取消，以及普通手牌短距离横向拖回；旧四组配色逐项保持。记录在 `.local-qa/skin-frame-20261115/`；未复测多屏 DPI 和拖动持有期间的逐帧轮廓。
+- 2026-11-15 边缘修正：70 项主题、布局、控件、桌面桥接、手牌、媒体及安装策略检查与 23 项偏好/草稿保存检查通过，类型检查和前端构建通过。当时的皮肤边框预览使用真实样式，对照深浅棋盘背景、日夜、75%–150% 卡牌、正反面、播放/控制栏和主窗口纸边。隔离 Windows 实例在 175% DPI 核验两套皮肤的静止手牌与浮窗、消化不良主窗口无系统绿色边线、经典草稿与放弃恢复、普通发现替换/取消，以及普通手牌短距离横向拖回；旧四组配色逐项保持。记录在 `.local-qa/skin-frame-20261115/`；未复测多屏 DPI 和拖动持有期间的逐帧轮廓。
 
 2.1.3 游戏窗口适配：
 
@@ -165,7 +167,7 @@ $env:DISCOAS_TEST_ROOT = "D:\some\existing\absolute\dir"
 
 2.1.1 浮窗与播放器验收：
 
-- 对外观调整先展示实际 Windows 浮窗截图，再进入测试与打包。`tests/fixtures/hand-dock-preview.html` 仅供开发检查四象限、换侧、长标题、空会话和主题；设置页以保存后的实际浮窗为调整依据。
+- 对外观调整先展示实际 Windows 浮窗截图，再进入测试与打包。浮窗开发预览用于检查四象限、换侧、长标题、空会话和主题；设置页以保存后的实际浮窗为调整依据。
 - 在 Windows 检查顶部与任务栏上沿落点、位置恢复、100%/125%/150%/200% DPI、多屏负坐标与跨屏拖动。确认两行及动画完整绘制、间隙可点击到后方窗口、换侧和快速反向不移动 Logo 锚点。
 - 在设置调整封面大小，检查设置页已移除示意预览、保存后浮窗同步、放弃草稿、重新启动后的值和旧配置默认 100%；文字和按钮大小保持稳定。将播放栏移到提示/对话框所在区域，检查“设置已保存”等信息可见、退出过渡后层级恢复，以及失焦不抢前台、不跳桌面。
 - 对实际媒体客户端检查原始歌名/作者、封面更新、暂停与播放互斥、只在 AUTO 开启时显示下一首，以及客户端退出/重启后重新绑定；支持能力以上报为准。验证迟到封面不会覆盖新曲目。
@@ -260,8 +262,10 @@ Start-Process app/src-tauri/target/release/discoas.exe -WindowStyle Hidden
 
 ## 2.2.1 发现缓存验收
 
-- 用新缓存实例读取已保存的详情，断言相同曲目不调用加载器。混合批次只请求缺失 ID。清理后检查磁盘占用归零。
-- 使用模拟 HTTP 响应检查 405 停止补抽、429 保留 `Retry-After`。在封面准备等待时发出取消，检查操作锁释放且未展示批次不进入历史。
+- `discovery_service::tests::web_details` 将网易云和 QQ 的详情请求定向到本机临时端口。验证跨平台同 ID 隔离、歌单更新、混合批次只请求缺失 ID、30 天过期、损坏缓存修复及清理期间的迟到响应。
+- 连续 50 次在收到详情请求后取消发现，再取消同时等待同一首歌的预加载和前台发现。检查没有额外重试、占位卡或历史写入，恢复后可正常预加载。
+- 分别模拟 HTTP 和平台业务码 405、429。验证主发现、迷你发现及预加载共用同平台冷却，使用测试时钟检查 `Retry-After` 到期后恢复。
+- 验证 0、1、5、6、39 批和拒绝 40 批。39 批各 15 张，出队后补回一批，按顺序取完并检查 600 首不重复、封面完整。另测关闭磁盘缓存后第 6 批的封面。
 - Windows 隔离实例使用 650 首测试曲目、每批 15 张约 216 KiB 的封面。5 批与 39 批分别准备 75 和 585 张封面。39 批切换为磁盘引用后，主进程私有内存从 214.0 MiB 降到 87.6 MiB，5 批为 72.2 MiB。各连续打开 8 次，卡面可用耗时中位数分别约 872 ms 和 850 ms。原始结果保存在 `.local-qa/v221/`。
 
 ## 发布

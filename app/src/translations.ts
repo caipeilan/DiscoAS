@@ -323,7 +323,6 @@ export const translations: Record<string, [string, string]> = {
   "错误：无法静音对应客户端": ["錯誤：無法靜音對應用戶端", "Error: Cannot mute the music client"],
   "错误：自动打出未能确认播放，已暂停；手动播放后继续": ["錯誤：自動打出未能確認播放，已暫停；手動播放後繼續", "Error: Playback could not be confirmed. Auto-play is paused; play a card manually to resume."],
   "自动打出手牌（实验）": ["自動打出手牌（實驗）", "Auto-play hand (experimental)"],
-  "Spotify 暂不支持自动打出手牌": ["Spotify 暫不支援自動打出手牌", "Automatic hand playback is temporarily unavailable for Spotify"],
   "下一首使用": ["下一首使用", "Play next from"],
   "迷你发现": ["迷你發現", "Mini Discovery"],
   "与手牌合并布局": ["與手牌合併版面", "Merge with hand"],

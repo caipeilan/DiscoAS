@@ -6,16 +6,18 @@ import ts from "typescript";
 const compile = path => ts.transpileModule(fs.readFileSync(new URL(path, import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React, jsxFactory: "h", jsxFragmentFactory: "Fragment" },
 }).outputText;
-const { defaultGuiSettings, defaultHandSettings } = await import(`data:text/javascript;base64,${Buffer.from(compile("../src/types.ts")).toString("base64")}`);
+const { defaultGuiSettings, defaultHandSettings, emptyState } = await import(`data:text/javascript;base64,${Buffer.from(compile("../src/types.ts")).toString("base64")}`);
 let sequence = 0;
 const skinModule = await import("data:text/javascript;base64," + Buffer.from(compile("../src/skins.ts")).toString("base64"));
 async function component(name) {
   const stubs = {
+    react: { useState: value => [value, () => {}] },
+    "../../services/desktop": { call: assert.fail },
     "../../types": { defaultGuiSettings, defaultHandSettings },
     "../../i18n": { t: value => value },
     "../../skins": skinModule,
-    "../../components/SettingsControls": { SettingRow: "row", ScaleField: "scale", NumberField: "number", HelpHint: "help" },
-    "../../components/Motion": { AnimatedDetails: "details" },
+    "../../components/SettingsControls": { SettingRow: "row", ScaleField: "scale", NumberField: "number", Toggle: "toggle", HelpHint: "help" },
+    "../../components/Motion": { AnimatedDetails: "details", Reveal: "reveal" },
     "../../components/FontPicker": { FontPicker: "font" },
     "../../components/Select": { Select: "select" },
     "../../ShortcutRecorder": { ShortcutRecorder: "shortcut" },
@@ -37,6 +39,23 @@ const find = (tree, type, label) => {
   return found.props;
 };
 test.after(() => { delete globalThis.__settingsLayoutTest; });
+
+test("AUTO edits the hand draft and preserves the saved detection mode", async () => {
+  const HandSettings = await component("HandSettings");
+  for (const platform of ["Spotify", "KuwoMusic", "AppleMusic", undefined]) {
+    const settings = { ...emptyState.settings, sources: platform ? [{ platform, enabled: true }] : [],
+      hand: { ...defaultHandSettings, enabled: true, autoPlayEnabled: false, autoPlayDetection: "window" } };
+    const render = () => HandSettings({ settings, gui: defaultGuiSettings, onChange: hand => { settings.hand = hand; } });
+    const toggle = () => find(render(), "toggle", "自动打出手牌（实验）");
+    assert.equal(toggle().value, false);
+    assert.ok(!walk(render()).some(node => node.props.label === "下一首使用"));
+    toggle().onChange(true);
+    assert.equal(toggle().value, true);
+    find(render(), "select", "下一首使用").onChange("last");
+    assert.equal(settings.hand.autoPlayPosition, "last");
+    assert.equal(settings.hand.autoPlayDetection, "window");
+  }
+});
 
 test("hand shortcuts remain editable with both modes off and retain unrelated bindings", async () => {
   const HandPlayShortcuts = await component("HandPlayShortcuts");

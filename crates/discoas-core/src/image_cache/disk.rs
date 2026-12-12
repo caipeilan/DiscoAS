@@ -283,6 +283,67 @@ mod tests {
     }
 
     #[test]
+    fn covers_and_details_share_eviction_and_reject_writes_from_before_clear() {
+        let root = std::env::temp_dir().join(format!("discoas-mixed-{}", rand::random::<u64>()));
+        let image = b"\xff\xd8\xffimage";
+        let cache = CoverDiskCache::open(&root, 4096).unwrap();
+        let epoch = cache.epoch();
+        let detail = SongDetail {
+            name: "Track".into(),
+            playback_metadata: crate::model::PlaybackMetadata {
+                title: "Track".into(),
+                ..Default::default()
+            },
+            artist_names: vec!["Artist".into()],
+            album_pic_url: String::new(),
+            real_window_name: "Track".into(),
+        };
+        cache
+            .write_detail("1".into(), detail.clone(), epoch)
+            .unwrap();
+        let size = cache.bytes();
+        assert!(size > image.len() as u64);
+        cache.write("1", image, epoch).unwrap();
+        assert_eq!(cache.bytes(), size + image.len() as u64);
+        // Explicit ages avoid ties on filesystems with coarse timestamps.
+        let cover = super::super::disk_path(&cache.directory, "1");
+        let song = cover.with_extension("song-detail");
+        cache
+            .state
+            .lock()
+            .unwrap()
+            .entries
+            .get_mut(&cover)
+            .unwrap()
+            .1 = SystemTime::UNIX_EPOCH;
+        cache.set_limit(size).unwrap();
+        assert!(cache.read("1").is_none());
+        assert_eq!(cache.read_detail("1").as_ref(), Some(&detail));
+        cache
+            .state
+            .lock()
+            .unwrap()
+            .entries
+            .get_mut(&song)
+            .unwrap()
+            .1 = SystemTime::UNIX_EPOCH;
+        cache.write("1", image, epoch).unwrap();
+        assert!(cache.read_detail("1").is_none());
+        assert_eq!(cache.read("1").unwrap(), image);
+        cache.set_limit(4096).unwrap();
+        cache
+            .write_detail("1".into(), detail.clone(), epoch)
+            .unwrap();
+        cache.clear().unwrap();
+        cache.write_detail("late".into(), detail, epoch).unwrap();
+        assert_eq!(cache.bytes(), 0);
+        assert!(cache.read("1").is_none());
+        assert!(cache.read_detail("1").is_none());
+        assert!(cache.read_detail("late").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn occupied_directory_and_invalid_images_are_rejected() {
         let root =
             std::env::temp_dir().join(format!("discoas-disk-cache-{}", rand::random::<u64>()));

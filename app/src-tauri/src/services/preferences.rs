@@ -158,21 +158,31 @@ mod tests {
         assert!(validate_preferences(&s).is_err());
     }
     #[test]
-    fn preferences_allow_fifteen_songs_and_five_batches_but_never_overflow() {
+    fn preferences_allow_fifteen_songs_but_never_overflow() {
         let mut s = MusicSetting::default();
         s.normal_song_count = 12;
         s.mystery_song_count = 3;
-        s.preload_batch_count = MAX_PRELOAD_BATCHES;
         assert!(validate_preferences(&s).is_ok());
         s.mystery_song_count = 4;
         assert!(validate_preferences(&s).is_err());
         s.normal_song_count = u32::MAX;
         s.mystery_song_count = u32::MAX;
         assert!(validate_preferences(&s).is_err());
-        s.normal_song_count = 15;
-        s.mystery_songs_enabled = false;
-        s.preload_batch_count = MAX_PRELOAD_BATCHES + 1;
+    }
+
+    #[test]
+    fn preload_accepts_zero_through_thirty_nine_and_rejects_forty() {
+        let mut s = MusicSetting::default();
+        assert_eq!(s.preload_batch_count, 2);
+        for count in [0, 1, 5, 6, 39] {
+            s.preload_batch_count = count;
+            let saved = prepare_music_preferences(&s, s.clone()).unwrap();
+            assert_eq!(saved.preload_batch_count, count);
+        }
+        s.preload_batch_count = 40;
         assert!(validate_preferences(&s).is_err());
+        s.normalize_preferences();
+        assert_eq!(s.preload_batch_count, 39);
     }
 
     #[test]

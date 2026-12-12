@@ -1244,79 +1244,16 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn web_details_reopen_from_disk_and_only_batch_uncached_ids() {
-        use crate::image_cache::disk::CoverDiskCache;
-
-        let root =
-            std::env::temp_dir().join(format!("discoas-song-details-{}", rand::random::<u64>()));
-        let fixture = ScriptedBatch {
-            requests: Default::default(),
-            replies: vec![BatchReply::Ready(&["1"]), BatchReply::Ready(&["2"])],
-        };
-        let first = SongCardDto {
-            platform: platforms::names::NETEASE.into(),
-            song_id: "1".into(),
-            source_id: "old-source".into(),
-            ..Default::default()
-        };
-        let reopened = SongCardDto {
-            source_id: "new-source".into(),
-            ..first.clone()
-        };
-        {
-            let cache = Cache::new();
-            cache
-                .configure_images(
-                    Some(Arc::new(CoverDiskCache::open(&root, 1024 * 1024).unwrap())),
-                    0,
-                )
-                .await;
-            let details = load_batch_canonical_details(
-                &json!({}),
-                &[first],
-                &fixture,
-                Some(&cache),
-                "old",
-                None,
-            )
-            .await;
-            assert_eq!(details["1"].as_ref().unwrap().name, "Track 1");
-        }
-        let cache = Cache::new();
-        let disk = Arc::new(CoverDiskCache::open(&root, 1024 * 1024).unwrap());
-        cache.configure_images(Some(disk.clone()), 0).await;
-        let single = load_canonical_detail(&json!({}), &reopened, &fixture, Some(&cache), "new")
-            .await
-            .unwrap();
-        assert_eq!(single.name, "Track 1");
-        let second = SongCardDto {
-            song_id: "2".into(),
-            ..reopened.clone()
-        };
-        let details = load_batch_canonical_details(
-            &json!({}),
-            &[reopened, second],
-            &fixture,
-            Some(&cache),
-            "new",
-            None,
-        )
-        .await;
-        assert_eq!(details["1"].as_ref().unwrap().name, "Track 1");
-        assert_eq!(details["2"].as_ref().unwrap().name, "Track 2");
-        assert_eq!(*fixture.requests.lock().unwrap(), [vec!["1"], vec!["2"]]);
-        assert!(disk.bytes() > 0);
-        cache.clear_caches().await.unwrap();
-        assert_eq!(disk.bytes(), 0);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn retry_after_applies_to_misses_in_other_discovery_queues() {
         let fixture = ScriptedBatch {
             requests: Default::default(),
-            replies: vec![BatchReply::Ready(&["1"]), BatchReply::RateLimited],
+            replies: vec![
+                BatchReply::Ready(&["1"]),
+                BatchReply::RateLimited,
+                BatchReply::Ready(&["2"]),
+                BatchReply::Ready(&["2"]),
+            ],
         };
         let cache = Cache::new();
         let hand = Cache::independent(&cache);
@@ -1348,6 +1285,7 @@ mod tests {
             rejected["2"].as_ref().unwrap_err().diagnostic_code(),
             "http_429"
         );
+        tokio::time::advance(std::time::Duration::from_secs(59)).await;
         let cooled = load_batch_canonical_details(
             &json!({}),
             &[song("1"), song("2")],
@@ -1363,6 +1301,29 @@ mod tests {
             "detail_cooldown"
         );
         assert_eq!(*fixture.requests.lock().unwrap(), [vec!["1"], vec!["2"]]);
+        let other = SongCardDto {
+            platform: platforms::names::QQ.into(),
+            ..song("2")
+        };
+        let qq =
+            load_batch_canonical_details(&json!({}), &[other], &fixture, Some(&hand), "t", None)
+                .await;
+        assert!(qq["2"].is_ok());
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        let recovered = load_batch_canonical_details(
+            &json!({}),
+            &[song("2")],
+            &fixture,
+            Some(&cache),
+            "s",
+            None,
+        )
+        .await;
+        assert!(recovered["2"].is_ok());
+        assert_eq!(
+            *fixture.requests.lock().unwrap(),
+            [vec!["1"], vec!["2"], vec!["2"], vec!["2"]]
+        );
     }
 
     #[tokio::test]

@@ -262,6 +262,7 @@ user_data/
 ## 控制台与本机 API
 
 - 应用内控制台与第三方本机接口共用同一语义分发器；完整命令和设置表见 [CONSOLE_COMMANDS.md](CONSOLE_COMMANDS.md)，该文件由脚本生成，禁止手改。
+- 文本命令按当前命令的参数声明解析类型。曲目 ID 保持字符串，完整身份可用 JSON 对象传入。布尔参数支持 `true`、`false`、`on`、`off`，Spotify 的 `--repair` 和 `--config` 省略值时表示开启。
 - 2.2.1 提供 169 个命令和 116 个设置键，本机接口使用 v1。
 - 本机接口只监听 `127.0.0.1`，每次启动分配临时端口；连接配置在 `user_data/settings/console_api.json`，使用 64 位十六进制 Bearer token。
 - 只有 `GET /v1/info`、`GET /v1/catalog`、`POST /v1/execute`；任何带浏览器 `Origin` 的请求返回 403；业务失败仍以 HTTP 200 + `ok:false` 返回。
