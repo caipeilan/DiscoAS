@@ -293,7 +293,6 @@ fn normalize_legacy_counts(settings: &mut MusicSetting) -> Result<(), String> {
     settings.mystery_song_count = settings
         .mystery_song_count
         .min(15 - settings.normal_song_count);
-    settings.preload_batch_count = settings.preload_batch_count.min(5);
     Ok(())
 }
 
@@ -365,7 +364,7 @@ mod tests {
                 s.mystery_song_count,
                 s.preload_batch_count
             ),
-            (15, 0, 5)
+            (15, 0, 10)
         );
         assert!(validate_preferences(&s).is_ok());
         s.normal_song_count = 1000;

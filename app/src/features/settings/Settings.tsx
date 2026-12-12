@@ -180,7 +180,7 @@ export function Settings({
               label={t("预加载批数")}
               value={draft.preloadBatchCount}
               min={0}
-              max={5}
+              max={39}
               onChange={(v) => set("preloadBatchCount", v)}
               suffix={t("批")}
             />

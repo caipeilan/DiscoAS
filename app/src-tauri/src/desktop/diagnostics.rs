@@ -72,6 +72,18 @@ pub fn log_event(app: &tauri::AppHandle, context: &str, code: &str) {
     crate::services::logging::log_event(&root, context, code);
 }
 
+pub(crate) fn discovery_detail_failed(
+    app: &tauri::AppHandle,
+    scope: &str,
+    stage: &str,
+    platform: &str,
+    code: &str,
+) {
+    if code != "detail_cooldown" {
+        log_event(app, &format!("{scope}_{stage}_{platform}"), code);
+    }
+}
+
 pub fn replacement_preparation_failed(
     app: &tauri::AppHandle,
     context: &str,

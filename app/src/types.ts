@@ -395,7 +395,7 @@ export const emptyState: AppState = {
     browserPlaybackMode: "extension",
     renderingMode: "auto",
     cacheDirectory: "",
-    cacheLimitMb: 1024,
+    cacheLimitMb: 1280,
     memoryCacheLimitMb: 64,
   },
   guiSettings: defaultGuiSettings,

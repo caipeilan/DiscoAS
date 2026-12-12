@@ -21,6 +21,7 @@ use tokio::sync::{watch, Mutex, Semaphore, SemaphorePermit};
 use super::source_snapshot::SourceSnapshots;
 use crate::model::SongCardDto;
 use crate::platforms::SongDetail;
+use crate::settings::music_setting::MAX_PRELOAD_BATCHES;
 
 const IMAGE_BUDGET: usize = 32 * 1024 * 1024;
 const DETAIL_CAPACITY: usize = 256;
@@ -120,6 +121,7 @@ struct Resources {
     details: Mutex<DetailCache>,
     detail_requests: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     detail_slots: Semaphore,
+    detail_backoff: std::sync::Mutex<HashMap<String, tokio::time::Instant>>,
     image_requests: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     sources: SourceSnapshots,
     history: std::sync::Mutex<crate::history::HistoryRowsCache>,
@@ -134,6 +136,7 @@ impl Default for Resources {
             details: Mutex::new(DetailCache::default()),
             detail_requests: Mutex::new(HashMap::new()),
             detail_slots: Semaphore::new(4),
+            detail_backoff: std::sync::Mutex::new(HashMap::new()),
             image_requests: Mutex::new(HashMap::new()),
             sources: SourceSnapshots::default(),
             history: std::sync::Mutex::new(crate::history::HistoryRowsCache::default()),
@@ -173,6 +176,7 @@ pub struct Cache {
     pub operation: Arc<Mutex<()>>,
     generation: AtomicU64,
     generation_changes: watch::Sender<u64>,
+    discovery_cancellations: watch::Sender<u64>,
     /// Changes whenever the displayed batch is replaced or released, including reuse
     /// after cancellation. Separate from the generation of queued preload work.
     current_batch_epoch: AtomicU64,
@@ -197,6 +201,7 @@ impl Default for Cache {
             operation: Arc::new(Mutex::new(())),
             generation: AtomicU64::new(0),
             generation_changes: watch::channel(0).0,
+            discovery_cancellations: watch::channel(0).0,
             current_batch_epoch: AtomicU64::new(0),
             batch_metadata_revision: AtomicU64::new(0),
             resources: Arc::new(Resources::default()),
@@ -232,6 +237,21 @@ impl Cache {
                 return;
             }
         }
+    }
+
+    /// Signal preparing work immediately, before waiting for the operation lock.
+    pub fn signal_discovery_cancel(&self) {
+        self.discovery_cancellations
+            .send_modify(|value| *value = value.wrapping_add(1));
+    }
+
+    pub fn discovery_cancel_version(&self) -> u64 {
+        *self.discovery_cancellations.borrow()
+    }
+
+    pub(crate) async fn discovery_cancelled(&self, version: u64) {
+        let mut changes = self.discovery_cancellations.subscribe();
+        let _ = changes.wait_for(|current| *current != version).await;
     }
     /// Compare under `operation` before and after asynchronous playback preparation.
     /// Matching song IDs alone cannot distinguish a cancelled batch shown again.
@@ -304,7 +324,7 @@ impl Cache {
         if self.generation() != generation {
             return false;
         }
-        if batches.len() >= 5 {
+        if batches.len() >= MAX_PRELOAD_BATCHES as usize {
             return false;
         }
         if deduplicate {
@@ -456,7 +476,7 @@ impl Cache {
         let mut batches = self.song_batches.lock().await;
         *self.requeued_batch.lock().await = Some(batch_identity(&batch));
         batches.insert(0, batch);
-        batches.truncate(5);
+        batches.truncate(MAX_PRELOAD_BATCHES as usize);
     }
 
     /// 释放当前展示批次（播放了歌时调用，不插回）。
@@ -575,8 +595,10 @@ impl Cache {
     }
 
     pub async fn clear_caches(&self) -> Result<(), String> {
+        let mut details = self.resources.details.lock().await;
         self.clear_images().await?;
-        *self.resources.details.lock().await = DetailCache::default();
+        *details = DetailCache::default();
+        drop(details);
         self.resources.sources.clear();
         self.resources.history.lock().unwrap().invalidate();
         self.invalidate_preloads().await;
@@ -649,7 +671,14 @@ impl Cache {
     }
 
     pub async fn cache_detail(&self, key: String, detail: SongDetail) {
+        self.cache_detail_at(key, detail, self.image_epoch()).await;
+    }
+
+    async fn cache_detail_at(&self, key: String, detail: SongDetail, epoch: u64) -> bool {
         let mut details = self.resources.details.lock().await;
+        if self.image_epoch() != epoch {
+            return false;
+        }
         details
             .entries
             .retain(|_, (_, created, _)| created.elapsed() < DETAIL_TTL);
@@ -666,6 +695,69 @@ impl Cache {
         details.clock = details.clock.wrapping_add(1);
         let clock = details.clock;
         details.entries.insert(key, (detail, Instant::now(), clock));
+        true
+    }
+
+    pub(crate) async fn read_song_detail(&self, key: &str, persistent: bool) -> Option<SongDetail> {
+        let epoch = self.image_epoch();
+        if let Some(detail) = self.get_detail(key).await {
+            return Some(detail);
+        }
+        let disk = persistent.then(|| self.image_disk()).flatten()?;
+        let key = key.to_owned();
+        let disk_key = key.clone();
+        let detail = tokio::task::spawn_blocking(move || disk.read_detail(&disk_key))
+            .await
+            .ok()??;
+        self.cache_detail_at(key, detail.clone(), epoch)
+            .await
+            .then_some(detail)
+    }
+
+    pub(crate) async fn remember_song_detail(
+        &self,
+        key: String,
+        detail: SongDetail,
+        persistent: bool,
+        epoch: u64,
+    ) {
+        let disk = persistent.then(|| self.image_disk()).flatten().map(|disk| {
+            let disk_epoch = disk.epoch();
+            (disk, disk_epoch)
+        });
+        if self
+            .cache_detail_at(key.clone(), detail.clone(), epoch)
+            .await
+        {
+            if let Some((disk, disk_epoch)) = disk {
+                let _ =
+                    tokio::task::spawn_blocking(move || disk.write_detail(key, detail, disk_epoch))
+                        .await;
+            }
+        }
+    }
+
+    pub(crate) fn detail_on_cooldown(&self, platform: &str) -> bool {
+        self.resources
+            .detail_backoff
+            .lock()
+            .unwrap()
+            .get(platform)
+            .is_some_and(|until| tokio::time::Instant::now() < *until)
+    }
+
+    pub(crate) fn observe_detail_error(&self, platform: &str, error: &crate::AppError) {
+        if let Some(delay) = error.detail_backoff() {
+            let now = tokio::time::Instant::now();
+            let until = now
+                .checked_add(delay)
+                .unwrap_or(now + Duration::from_secs(30));
+            let mut backoff = self.resources.detail_backoff.lock().unwrap();
+            backoff
+                .entry(platform.to_owned())
+                .and_modify(|current| *current = (*current).max(until))
+                .or_insert(until);
+        }
     }
     pub async fn detail_request_lock(&self, key: &str) -> Arc<Mutex<()>> {
         let mut requests = self.resources.detail_requests.lock().await;
@@ -826,9 +918,9 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn cancelling_a_full_queue_keeps_current_cover_and_caps_at_five() {
+    async fn cancelling_a_full_queue_keeps_current_cover_and_caps_at_thirty_nine() {
         let cache = Cache::new();
-        for i in 0..5 {
+        for i in 0..MAX_PRELOAD_BATCHES {
             assert!(
                 cache
                     .push_if_current(cache.generation(), vec![dto(&i.to_string())])
@@ -844,7 +936,7 @@ mod tests {
         current.cover_data_uri = Some("data:image/png;base64,fixture".into());
         cache.set_current_batch(vec![current]).await;
         cache.requeue_current_batch().await;
-        assert_eq!(cache.batch_count().await, 5);
+        assert_eq!(cache.batch_count().await, MAX_PRELOAD_BATCHES as usize);
         let returned = cache.pop_batch().await.unwrap();
         assert_eq!(returned[0].song_id, "current");
         assert_eq!(

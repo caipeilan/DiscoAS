@@ -34,7 +34,7 @@ test("cache controls stay concise, edit the draft, and clear only the saved cach
     assert.ok(walk(tree).filter(node => node.type === "row").every(node => !node.props.description && !node.props.hint));
     assert.equal(walk(tree).find(node => node.type === "input").props.value, "D:/DiscoAS/cache");
     walk(tree).find(node => node.type === "number" && node.props.label === "磁盘缓存上限").props.onChange(2048);
-    assert.equal(value.cacheLimitMb, 2048); assert.equal(saved.cacheLimitMb, 1024);
+    assert.equal(value.cacheLimitMb, 2048); assert.equal(saved.cacheLimitMb, 1280);
     button(tree, "选择").props.onClick(); await settle(); tree = render();
     assert.equal(value.cacheDirectory, "E:/ArtCache"); assert.equal(saved.cacheDirectory, "");
     button(tree, "清理").props.onClick(); await settle(); tree = render();

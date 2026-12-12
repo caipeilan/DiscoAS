@@ -192,6 +192,7 @@
 ) {
   border-radius: 0;
 }
+:root[data-skin="moonlight-debussy"] .settings-section > h2 { border-radius: inherit; }
 :root[data-skin="moonlight-debussy"] .hand-card::after { border-radius: 0; }
 :root[data-skin="moonlight-debussy"] ::selection { background: var(--surface-selected); color: var(--text); }
 :root[data-skin="moonlight-debussy"] .button { min-height: 34px; }

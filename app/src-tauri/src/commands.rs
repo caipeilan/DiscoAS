@@ -1,6 +1,6 @@
 use crate::core::cache::Cache;
 use crate::settings::music_setting::{MusicSetting, MusicSettingDesktop};
-use discoas_core::discovery_service::DiscoveryService;
+use discoas_core::discovery_service::{DiscoveryService, DISCOVERY_CANCELLED};
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 
@@ -13,7 +13,18 @@ fn discovery_service(
     cache: &Arc<Cache>,
 ) -> Result<DiscoveryService, String> {
     let root = crate::paths::user_data_dir(app).map_err(|error| error.to_string())?;
-    Ok(DiscoveryService::new(root, cache.clone()))
+    let app = app.clone();
+    Ok(
+        DiscoveryService::new(root, cache.clone()).with_detail_log(move |stage, platform, code| {
+            crate::desktop::diagnostics::discovery_detail_failed(
+                &app,
+                "discovery",
+                stage,
+                platform,
+                code,
+            );
+        }),
+    )
 }
 
 #[tauri::command]
@@ -147,6 +158,7 @@ pub async fn discover_batch(
     cache: tauri::State<'_, Arc<Cache>>,
     force: Option<bool>,
 ) -> Result<DiscoveryStateDto, String> {
+    let cancel_version = cache.discovery_cancel_version();
     let guard = cache.operation.lock().await;
     if let Some(preview) = crate::desktop::discovery_preview::snapshot(&app) {
         return Ok(preview);
@@ -155,11 +167,14 @@ pub async fn discover_batch(
         return Err("错误：预览已关闭".into());
     }
     let batch = discovery_service(&app, cache.inner())?
-        .discover_in_operation(force.unwrap_or(false), &guard)
+        .discover_in_operation_at(force.unwrap_or(false), cancel_version, &guard)
         .await?;
+    if cache.discovery_cancel_version() != cancel_version {
+        return Err(DISCOVERY_CANCELLED.into());
+    }
     if batch.newly_selected {
         emit_complete(&app, cache.inner(), &batch.state);
-        spawn_preload(app, cache.inner().clone());
+        spawn_preload_at(app, cache.inner().clone(), cancel_version);
     }
     Ok(batch.state)
 }
@@ -226,6 +241,11 @@ pub async fn replace_discovery_song(
 }
 
 pub fn spawn_preload(app: tauri::AppHandle, cache: Arc<Cache>) {
+    let cancel_version = cache.discovery_cancel_version();
+    spawn_preload_at(app, cache, cancel_version);
+}
+
+fn spawn_preload_at(app: tauri::AppHandle, cache: Arc<Cache>, cancel_version: u64) {
     let service = match discovery_service(&app, &cache) {
         Ok(service) => service,
         Err(error) => {
@@ -234,7 +254,7 @@ pub fn spawn_preload(app: tauri::AppHandle, cache: Arc<Cache>) {
         }
     };
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = service.preload().await {
+        if let Err(error) = service.preload_at(cancel_version).await {
             eprintln!("预加载暂不可用：{error}");
         }
     });
@@ -254,6 +274,9 @@ pub async fn report_cancelled(
     app: tauri::AppHandle,
     cache: tauri::State<'_, Arc<Cache>>,
 ) -> Result<(), String> {
+    if !crate::desktop::discovery_preview::isolated(&app) {
+        cache.signal_discovery_cancel();
+    }
     let guard = cache.operation.lock().await;
     if crate::desktop::discovery_preview::isolated(&app) {
         if crate::desktop::discovery_preview::active(&app) {

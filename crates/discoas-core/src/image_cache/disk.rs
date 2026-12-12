@@ -1,15 +1,27 @@
 use std::{
     collections::HashMap,
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Mutex,
     },
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
+
+use crate::platforms::SongDetail;
 
 const MARKER: &str = ".discoas-cache";
 const SIGNATURE: &[u8] = b"DiscoAS cover cache v1\n";
+const DETAIL_MAX_BYTES: u64 = 64 * 1024;
+const DETAIL_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct StoredDetail {
+    key: String,
+    saved: SystemTime,
+    detail: SongDetail,
+}
 
 struct State {
     entries: HashMap<PathBuf, (u64, SystemTime)>,
@@ -18,7 +30,7 @@ struct State {
     active: bool,
 }
 
-/// A regenerable, size-bounded image store inside an explicitly owned child directory.
+/// Regenerable artwork and song details with a shared budget in an owned directory.
 pub struct CoverDiskCache {
     directory: PathBuf,
     limit: AtomicU64,
@@ -100,14 +112,46 @@ impl CoverDiskCache {
         self.state.lock().unwrap().bytes
     }
 
+    pub(crate) fn contains_cover(&self, key: &str) -> bool {
+        let path = super::disk_path(&self.directory, key);
+        let state = self.state.lock().unwrap();
+        state.active && state.entries.contains_key(&path)
+    }
+
     pub fn read(&self, key: &str) -> Option<Vec<u8>> {
+        self.read_entry(super::disk_path(&self.directory, key), None)
+            .filter(|bytes| super::image_mime(bytes).is_some())
+    }
+
+    pub(crate) fn read_detail(&self, key: &str) -> Option<SongDetail> {
+        let path = super::disk_path(&self.directory, key).with_extension("song-detail");
+        let entry: StoredDetail =
+            serde_json::from_slice(&self.read_entry(path, Some(DETAIL_MAX_BYTES))?).ok()?;
+        (entry.key == key
+            && entry.saved.elapsed().ok()? < DETAIL_MAX_AGE
+            && detail_is_valid(&entry.detail))
+        .then_some(entry.detail)
+    }
+
+    fn read_entry(&self, path: PathBuf, maximum: Option<u64>) -> Option<Vec<u8>> {
         let mut state = self.state.lock().unwrap();
         if !state.active || self.limit.load(Ordering::Acquire) == 0 {
             return None;
         }
-        let path = super::disk_path(&self.directory, key);
-        let bytes = std::fs::read(&path).ok()?;
-        super::image_mime(&bytes)?;
+        let bytes = if let Some(maximum) = maximum {
+            let mut bytes = Vec::new();
+            std::fs::File::open(&path)
+                .ok()?
+                .take(maximum + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() as u64 > maximum {
+                return None;
+            }
+            bytes
+        } else {
+            std::fs::read(&path).ok()?
+        };
         if let Some((_, used)) = state.entries.get_mut(&path) {
             *used = SystemTime::now();
         }
@@ -116,6 +160,32 @@ impl CoverDiskCache {
 
     pub fn write(&self, key: &str, bytes: &[u8], epoch: u64) -> Result<(), String> {
         super::validate_cover(bytes)?;
+        self.write_entry(super::disk_path(&self.directory, key), bytes, epoch)
+    }
+
+    pub(crate) fn write_detail(
+        &self,
+        key: String,
+        detail: SongDetail,
+        epoch: u64,
+    ) -> Result<(), String> {
+        if !detail_is_valid(&detail) {
+            return Ok(());
+        }
+        let path = super::disk_path(&self.directory, &key).with_extension("song-detail");
+        let bytes = serde_json::to_vec(&StoredDetail {
+            key,
+            detail,
+            saved: SystemTime::now(),
+        })
+        .map_err(|_| "歌曲详情缓存无法编码")?;
+        if bytes.len() as u64 > DETAIL_MAX_BYTES {
+            return Ok(());
+        }
+        self.write_entry(path, &bytes, epoch)
+    }
+
+    fn write_entry(&self, path: PathBuf, bytes: &[u8], epoch: u64) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
         if !state.active
             || epoch != state.epoch
@@ -123,7 +193,6 @@ impl CoverDiskCache {
         {
             return Ok(());
         }
-        let path = super::disk_path(&self.directory, key);
         crate::storage::atomic_write(&path, bytes).map_err(|_| "缓存写入失败")?;
         if let Some((old, _)) = state
             .entries
@@ -174,7 +243,12 @@ impl CoverDiskCache {
 
 fn owned_name(name: &str) -> bool {
     name.strip_suffix(".cover")
+        .or_else(|| name.strip_suffix(".song-detail"))
         .is_some_and(|hash| hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn detail_is_valid(detail: &SongDetail) -> bool {
+    !detail.name.trim().is_empty() && !detail.playback_metadata.title.trim().is_empty()
 }
 
 #[cfg(test)]

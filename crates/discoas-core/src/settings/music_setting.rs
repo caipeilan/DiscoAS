@@ -13,6 +13,7 @@ use super::discovery_keybindings::DiscoveryKeybindings;
 use crate::error::AppResult;
 
 pub const MAX_HISTORY_LIMIT: u32 = 10_000;
+pub const MAX_PRELOAD_BATCHES: u32 = 39;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -388,7 +389,7 @@ impl MusicSetting {
                 self.hand.auto_play_detection.for_platform(&source.platform);
         }
         self.recent_exclusion_limit = self.recent_exclusion_limit.min(MAX_HISTORY_LIMIT);
-        self.preload_batch_count = self.preload_batch_count.min(5);
+        self.preload_batch_count = self.preload_batch_count.min(MAX_PRELOAD_BATCHES);
         self.replacement_limit = self.replacement_limit.min(100);
         self.weighting_mode = self.weighting_mode();
         self.discovery_weighting.enabled =

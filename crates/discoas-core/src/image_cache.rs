@@ -588,8 +588,22 @@ mod tests {
 pub async fn prepare_batch_covers(cache: &Arc<Cache>, songs: &mut [crate::model::SongCardDto]) {
     for song in songs.iter_mut() {
         song.cover_data_uri = None;
+        song.cover_error = None;
     }
     prepare_batch_covers_until(cache, songs, None).await;
+}
+
+/// Keep the already-written cover on disk until this queued batch is consumed.
+pub(crate) fn release_disk_backed_covers(cache: &Cache, songs: &mut [crate::model::SongCardDto]) {
+    if let Some(disk) = cache.image_disk() {
+        for song in songs {
+            if song.cover_data_uri.is_some()
+                && disk.contains_cover(&song_cache_key(&song.album_pic_url))
+            {
+                song.cover_data_uri = None;
+            }
+        }
+    }
 }
 
 /// Keep completed covers if the discovery deadline stops outstanding requests.
@@ -600,7 +614,7 @@ pub(crate) async fn prepare_batch_covers_until(
 ) -> bool {
     let mut urls = songs
         .iter()
-        .filter(|song| song.cover_data_uri.is_none())
+        .filter(|song| song.cover_data_uri.is_none() && song.cover_error.is_none())
         .map(|s| s.album_pic_url.clone())
         .filter(|url| !url.is_empty())
         .collect::<std::collections::HashSet<_>>()
@@ -645,7 +659,7 @@ pub(crate) async fn prepare_batch_covers_until(
         }
     }
     for song in songs {
-        if song.cover_data_uri.is_some() {
+        if song.cover_data_uri.is_some() || song.cover_error.is_some() {
             continue;
         }
         song.cover_error = None;

@@ -1,7 +1,7 @@
 //! Business preference validation and persistence; native shortcut registration stays at the desktop boundary.
 use crate::settings::{gui_setting::GuiSetting, music_setting::MusicSetting};
 use discoas_core::settings::discovery_keybindings::DiscoveryKeybindings;
-use discoas_core::settings::music_setting::DiscoveryWeightingMode;
+use discoas_core::settings::music_setting::{DiscoveryWeightingMode, MAX_PRELOAD_BATCHES};
 use std::path::Path;
 
 /// Run before the first settings load at startup; preserve every other stored field.
@@ -47,8 +47,8 @@ pub fn validate_preferences(setting: &MusicSetting) -> Result<DiscoveryKeybindin
     {
         return Err("每次发现普通歌曲需为 1–15 首，普通与神秘歌曲合计最多 15 首".into());
     }
-    if setting.preload_batch_count > 5 {
-        return Err("预加载批数应为 0–5".into());
+    if setting.preload_batch_count > MAX_PRELOAD_BATCHES {
+        return Err(format!("预加载批数应为 0–{MAX_PRELOAD_BATCHES}"));
     }
     Ok(keybindings)
 }
@@ -162,7 +162,7 @@ mod tests {
         let mut s = MusicSetting::default();
         s.normal_song_count = 12;
         s.mystery_song_count = 3;
-        s.preload_batch_count = 5;
+        s.preload_batch_count = MAX_PRELOAD_BATCHES;
         assert!(validate_preferences(&s).is_ok());
         s.mystery_song_count = 4;
         assert!(validate_preferences(&s).is_err());
@@ -171,7 +171,7 @@ mod tests {
         assert!(validate_preferences(&s).is_err());
         s.normal_song_count = 15;
         s.mystery_songs_enabled = false;
-        s.preload_batch_count = 6;
+        s.preload_batch_count = MAX_PRELOAD_BATCHES + 1;
         assert!(validate_preferences(&s).is_err());
     }
 

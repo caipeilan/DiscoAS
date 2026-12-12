@@ -22,6 +22,10 @@ pub struct NeteaseDetailLoader;
 
 #[async_trait]
 impl SongDetailLoader for NeteaseDetailLoader {
+    fn persistent_details(&self) -> bool {
+        true
+    }
+
     fn supports_batch_details(&self) -> bool {
         true
     }

@@ -60,9 +60,8 @@ async fn get_json(path: &str, query: &[(&str, String)]) -> AppResult<Value> {
         .query(query)
         .send()
         .await
-        .map_err(crate::error::network_error)?
-        .error_for_status()
-        .map_err(crate::error::network_error)?;
+        .map_err(crate::error::network_error)
+        .and_then(crate::error::check_http_response)?;
     let data = response
         .json::<Value>()
         .await

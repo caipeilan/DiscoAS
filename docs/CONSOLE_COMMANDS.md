@@ -1,6 +1,6 @@
 此文档由GPT-6.1sol生成
 
-# DiscoAS 2.2.0 控制台与本机接口
+# DiscoAS 2.2.1 控制台与本机接口
 
 控制台位于主窗口左侧的「控制台」。本版提供 169 个命令、116 个设置键。命令目录、参数校验、补全和本表使用同一份登记数据。
 
@@ -378,7 +378,7 @@ sources 由来源命令维护；兼容字段及旧颜色只读。请用 weightin
 | `music.mysterySongsEnabled` | bool | 包含神秘歌曲 | 读写 |
 | `music.mysterySongCount` | 整数 0–14 | 神秘歌曲数；界面开启时通常从 1 起；与普通歌曲合计最多 15 | 读写 |
 | `music.mysteryCover` | URL 或路径字符串 | 神秘歌曲封面 | 读写 |
-| `music.preloadBatchCount` | 整数 0–5 | 预加载批数 | 读写 |
+| `music.preloadBatchCount` | 整数 0–39 | 预加载批数 | 读写 |
 | `music.deduplicatePreloadedBatches` | bool | 预加载批次间去重 | 读写 |
 | `music.replacementLimit` | 整数 0–100 | 每次发现替换数 | 读写 |
 | `music.refreshOnCancel` | bool | 取消后换一批 | 读写 |

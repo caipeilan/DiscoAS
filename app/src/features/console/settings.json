@@ -32,7 +32,7 @@
   {
     "path": "music.preloadBatchCount",
     "description": "预加载批数",
-    "range": "整数 0–5",
+    "range": "整数 0–39",
     "readOnly": false
   },
   {

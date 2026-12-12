@@ -140,7 +140,7 @@ pub fn fetcher_for(platform: &str) -> AppResult<Box<dyn PlaylistFetcher>> {
 ///
 /// 各平台 `load_song_detail` 填充此结构。神秘模式下显示字段被覆盖为 ???，
 /// 但 real_window_name 保留真实值（用于播放器窗口匹配）。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SongDetail {
     pub playback_metadata: crate::model::PlaybackMetadata,
     /// 歌曲名（神秘模式下为 "???"）。
@@ -159,6 +159,11 @@ pub struct SongDetail {
 /// 网易云/QQ 走网络 API，其余平台读取当前来源快照。
 #[async_trait::async_trait]
 pub trait SongDetailLoader: Send + Sync {
+    /// Anonymous Web details whose fields depend only on the platform and song ID.
+    fn persistent_details(&self) -> bool {
+        false
+    }
+
     /// Opt in when one request or snapshot pass can read a whole group.
     fn supports_batch_details(&self) -> bool {
         false

@@ -54,10 +54,20 @@ pub(super) fn cache(app: &tauri::AppHandle) -> Arc<Cache> {
         .clone()
 }
 pub(super) fn service(app: &tauri::AppHandle) -> Result<DiscoveryService, String> {
+    let logger = app.clone();
     Ok(DiscoveryService::for_hand(
         crate::paths::user_data_dir(app).map_err(|e| e.to_string())?,
         cache(app),
-    ))
+    )
+    .with_detail_log(move |stage, platform, code| {
+        super::diagnostics::discovery_detail_failed(
+            &logger,
+            "hand_discovery",
+            stage,
+            platform,
+            code,
+        );
+    }))
 }
 fn allowed(app: &tauri::AppHandle) -> Result<(), String> {
     if super::hand::preview(app) || super::discovery_preview::isolated(app) {

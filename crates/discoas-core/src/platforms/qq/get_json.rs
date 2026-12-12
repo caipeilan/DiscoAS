@@ -97,9 +97,8 @@ async fn request(module: &str, method: &str, param: Value) -> AppResult<Value> {
         .json(&body)
         .send()
         .await
-        .map_err(crate::error::network_error)?
-        .error_for_status()
-        .map_err(crate::error::network_error)?;
+        .map_err(crate::error::network_error)
+        .and_then(crate::error::check_http_response)?;
     let result = response
         .json::<Value>()
         .await

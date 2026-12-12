@@ -291,6 +291,7 @@ pub(crate) async fn load_pool_batch(
     weights: &HashMap<String, f64>,
     deadline: Instant,
     existing: Option<Vec<SongCardDto>>,
+    report_failure: &(dyn Fn(&str) + Sync),
 ) -> AppResult<PreparedCards> {
     let slots = match existing {
         Some(slots) => slots,
@@ -316,6 +317,7 @@ pub(crate) async fn load_pool_batch(
         deadline,
         slots,
         loader.as_ref(),
+        report_failure,
     )
     .await
 }
@@ -329,6 +331,7 @@ async fn fill_pool_slots(
     deadline: Instant,
     mut slots: Vec<SongCardDto>,
     loader: &dyn SongDetailLoader,
+    report_failure: &(dyn Fn(&str) + Sync),
 ) -> AppResult<PreparedCards> {
     let desired = slots.len();
     let mut attempted = excluded_song_ids.clone();
@@ -346,7 +349,13 @@ async fn fill_pool_slots(
             let source = pool.assign_source(&mut song);
             song.cover_data_uri = None;
             song.cover_error = None;
-            groups.entry(source).or_default().push((index, song));
+            // Source-independent Web details can share one request across the enabled sources.
+            let group = if loader.persistent_details() {
+                0
+            } else {
+                source
+            };
+            groups.entry(group).or_default().push((index, song));
         }
         let mut blocked = false;
         for (source_index, group) in groups {
@@ -362,6 +371,9 @@ async fn fill_pool_slots(
                 Some(deadline),
             )
             .await;
+            if let Some(code) = loaded.diagnostic {
+                report_failure(code);
+            }
             for (index, song) in indices.into_iter().zip(loaded.songs) {
                 slots[index] = song;
             }
@@ -445,6 +457,7 @@ async fn load_prepared_batch(
 struct LoadedCards {
     songs: Vec<SongCardDto>,
     blocked: bool,
+    diagnostic: Option<&'static str>,
 }
 
 async fn until<T>(deadline: Option<Instant>, task: impl Future<Output = T>) -> Option<T> {
@@ -471,11 +484,12 @@ async fn load_selected_cards(
         let mut details =
             load_batch_canonical_details(source_data, &selected, loader, cache, snapshot, deadline)
                 .await;
-        let blocked = details.values().any(|detail| {
-            detail
-                .as_ref()
-                .is_err_and(|error| error.blocks_detail_requests())
-        });
+        let failure = details
+            .values()
+            .filter_map(|detail| detail.as_ref().err())
+            .max_by_key(|error| error.blocks_detail_requests());
+        let blocked = failure.is_some_and(|error| error.blocks_detail_requests());
+        let diagnostic = failure.map(|error| error.diagnostic_code());
         let songs = selected
             .into_iter()
             .map(|song| {
@@ -485,11 +499,16 @@ async fn load_selected_cards(
                 assemble_card(song, source_data, setting, detail)
             })
             .collect();
-        return LoadedCards { songs, blocked };
+        return LoadedCards {
+            songs,
+            blocked,
+            diagnostic,
+        };
     }
     let mut songs = Vec::with_capacity(selected.len());
     let mut selected = selected.into_iter();
     let mut blocked = false;
+    let mut diagnostic = None;
     let load = |song: Option<SongCardDto>| async move {
         let song = song?;
         let detail = until(
@@ -501,7 +520,12 @@ async fn load_selected_cards(
         let blocked = detail
             .as_ref()
             .is_err_and(|error| error.blocks_detail_requests());
-        Some((assemble_card(song, source_data, setting, detail), blocked))
+        let code = detail.as_ref().err().map(AppError::diagnostic_code);
+        Some((
+            assemble_card(song, source_data, setting, detail),
+            blocked,
+            code,
+        ))
     };
     loop {
         let group = [
@@ -515,15 +539,22 @@ async fn load_selected_cards(
         }
         let [a, b, c, d] = group;
         let (a, b, c, d) = tokio::join!(load(a), load(b), load(c), load(d));
-        for (song, requests_blocked) in [a, b, c, d].into_iter().flatten() {
+        for (song, requests_blocked, code) in [a, b, c, d].into_iter().flatten() {
             songs.push(song);
+            if requests_blocked || diagnostic.is_none() {
+                diagnostic = code;
+            }
             blocked |= requests_blocked;
         }
         if deadline.is_some_and(|deadline| blocked || Instant::now() >= deadline) {
             break;
         }
     }
-    LoadedCards { songs, blocked }
+    LoadedCards {
+        songs,
+        blocked,
+        diagnostic,
+    }
 }
 
 pub async fn load_one_card_cached(
@@ -625,16 +656,21 @@ fn assemble_card(
             .and_then(|t| t["path"].as_str())
             .unwrap_or("")
             .into()
-    } else {
+    } else if song.platform == platforms::names::KUGOU {
         platforms::kugou::get_json::find_song_info(source_data, &song.song_id)
             .and_then(|info| info["filename"].as_str())
             .unwrap_or("")
             .to_string()
+    } else {
+        String::new()
     };
     song
 }
 
-fn detail_key(song: &SongCardDto, snapshot: &str) -> String {
+fn detail_key(song: &SongCardDto, snapshot: &str, persistent: bool) -> String {
+    if persistent {
+        return format!("web-song-v1:{}:{}", song.platform, song.song_id);
+    }
     format!(
         "{snapshot}:{}:{}:{}:{}",
         song.platform, song.source_kind, song.source_id, song.song_id
@@ -651,20 +687,33 @@ fn retryable_detail_error(error: &AppError) -> bool {
 
 async fn load_detail_with_retry(
     source_data: &Value,
-    song_id: &str,
+    song: &SongCardDto,
     loader: &dyn SongDetailLoader,
+    cache: Option<&Cache>,
 ) -> AppResult<platforms::SongDetail> {
-    let first = loader
-        .load_song_detail(source_data, song_id, false, "")
-        .await;
+    let request = || async {
+        if cache.is_some_and(|cache| cache.detail_on_cooldown(&song.platform)) {
+            return Err(detail_cooldown());
+        }
+        let result = loader
+            .load_song_detail(source_data, &song.song_id, false, "")
+            .await;
+        if let (Some(cache), Err(error)) = (cache, &result) {
+            cache.observe_detail_error(&song.platform, error);
+        }
+        result
+    };
+    let first = request().await;
     if first.as_ref().is_err_and(retryable_detail_error) {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        loader
-            .load_song_detail(source_data, song_id, false, "")
-            .await
+        request().await
     } else {
         first
     }
+}
+
+fn detail_cooldown() -> AppError {
+    AppError::Http("错误：平台请求暂缓，请稍后重试".into())
 }
 
 async fn load_batch_canonical_details(
@@ -676,12 +725,15 @@ async fn load_batch_canonical_details(
     deadline: Option<Instant>,
 ) -> HashMap<String, Result<platforms::SongDetail, Arc<AppError>>> {
     let mut prepared = HashMap::new();
+    let persistent = loader.persistent_details();
+    let epoch = cache.map_or(0, Cache::image_epoch);
+    let platform = songs.first().map_or("", |song| song.platform.as_str());
     let request = async {
         let mut missing = Vec::new();
         for song in songs {
-            let key = detail_key(song, snapshot);
+            let key = detail_key(song, snapshot, persistent);
             match if let Some(cache) = cache {
-                cache.get_detail(&key).await
+                cache.read_song_detail(&key, persistent).await
             } else {
                 None
             } {
@@ -706,7 +758,7 @@ async fn load_batch_canonical_details(
         let mut pending = Vec::new();
         for (id, key) in missing {
             match if let Some(cache) = cache {
-                cache.get_detail(&key).await
+                cache.read_song_detail(&key, persistent).await
             } else {
                 None
             } {
@@ -726,7 +778,12 @@ async fn load_batch_canonical_details(
         };
         for retry in [false, true] {
             let ids: Vec<_> = pending.iter().map(|(id, _)| id.clone()).collect();
-            match loader.load_batch_details(source_data, &ids).await {
+            let result = if cache.is_some_and(|cache| cache.detail_on_cooldown(platform)) {
+                Err(detail_cooldown())
+            } else {
+                loader.load_batch_details(source_data, &ids).await
+            };
+            match result {
                 Ok(mut results) => {
                     let blocked = results.values().any(|detail| {
                         detail
@@ -737,6 +794,9 @@ async fn load_batch_canonical_details(
                         let detail = results.remove(&id).unwrap_or_else(|| {
                             Err(AppError::NotFound(format!("歌曲 {id} 不可读取")))
                         });
+                        if let (Some(cache), Err(error)) = (cache, &detail) {
+                            cache.observe_detail_error(platform, error);
+                        }
                         if !retry && !blocked && detail.as_ref().is_err_and(retryable_detail_error)
                         {
                             pending.push((id, key));
@@ -744,13 +804,18 @@ async fn load_batch_canonical_details(
                             let cached = detail.as_ref().ok().cloned();
                             prepared.insert(id, detail.map_err(Arc::new));
                             if let (Some(cache), Some(detail)) = (cache, cached) {
-                                cache.cache_detail(key, detail).await;
+                                cache
+                                    .remember_song_detail(key, detail, persistent, epoch)
+                                    .await;
                             }
                         }
                     }
                 }
                 Err(error) if !retry && retryable_detail_error(&error) => {}
                 Err(error) => {
+                    if let Some(cache) = cache {
+                        cache.observe_detail_error(platform, &error);
+                    }
                     let error = Arc::new(error);
                     for (id, _) in pending.drain(..) {
                         prepared.insert(id, Err(error.clone()));
@@ -775,9 +840,11 @@ async fn load_canonical_detail(
     cache: Option<&Cache>,
     snapshot: &str,
 ) -> AppResult<platforms::SongDetail> {
-    let key = detail_key(song, snapshot);
+    let persistent = loader.persistent_details();
+    let epoch = cache.map_or(0, Cache::image_epoch);
+    let key = detail_key(song, snapshot, persistent);
     let cached = if let Some(cache) = cache {
-        cache.get_detail(&key).await
+        cache.read_song_detail(&key, persistent).await
     } else {
         None
     };
@@ -795,7 +862,7 @@ async fn load_canonical_detail(
                 None
             };
             let cached = if let Some(cache) = cache {
-                cache.get_detail(&key).await
+                cache.read_song_detail(&key, persistent).await
             } else {
                 None
             };
@@ -807,9 +874,11 @@ async fn load_canonical_detail(
                 } else {
                     None
                 };
-                let loaded = load_detail_with_retry(source_data, &song.song_id, loader).await;
+                let loaded = load_detail_with_retry(source_data, song, loader, cache).await;
                 if let (Some(cache), Ok(detail)) = (cache, &loaded) {
-                    cache.cache_detail(key, detail.clone()).await;
+                    cache
+                        .remember_song_detail(key, detail.clone(), persistent, epoch)
+                        .await;
                 }
                 loaded
             }
@@ -999,6 +1068,7 @@ mod tests {
 
     enum BatchReply {
         Ready(&'static [&'static str]),
+        MethodNotAllowed,
         RateLimited,
         Stalled,
     }
@@ -1010,6 +1080,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SongDetailLoader for ScriptedBatch {
+        fn persistent_details(&self) -> bool {
+            true
+        }
+
         fn supports_batch_details(&self) -> bool {
             true
         }
@@ -1026,7 +1100,18 @@ mod tests {
             };
             let ready = match &self.replies[call] {
                 BatchReply::Ready(ids) => ids,
-                BatchReply::RateLimited => return Err(AppError::Http("错误：请求过于频繁".into())),
+                BatchReply::MethodNotAllowed => {
+                    return Err(AppError::HttpStatus {
+                        status: 405,
+                        retry_after: None,
+                    })
+                }
+                BatchReply::RateLimited => {
+                    return Err(AppError::HttpStatus {
+                        status: 429,
+                        retry_after: Some(std::time::Duration::from_secs(60)),
+                    })
+                }
                 BatchReply::Stalled => return std::future::pending().await,
             };
             Ok(ids
@@ -1036,7 +1121,10 @@ mod tests {
                     (
                         id.clone(),
                         Ok(platforms::SongDetail {
-                            playback_metadata: Default::default(),
+                            playback_metadata: crate::model::PlaybackMetadata {
+                                title: format!("Track {id}"),
+                                ..Default::default()
+                            },
                             name: format!("Track {id}"),
                             artist_names: vec!["Artist".into()],
                             album_pic_url: String::new(),
@@ -1089,6 +1177,7 @@ mod tests {
             deadline,
             slots,
             loader,
+            &|_| {},
         )
         .await
         .unwrap()
@@ -1129,7 +1218,11 @@ mod tests {
 
     #[tokio::test]
     async fn pool_keeps_ready_cards_at_the_timeout_or_rate_limit() {
-        for reply in [BatchReply::Stalled, BatchReply::RateLimited] {
+        for reply in [
+            BatchReply::Stalled,
+            BatchReply::MethodNotAllowed,
+            BatchReply::RateLimited,
+        ] {
             let loader = ScriptedBatch {
                 requests: Default::default(),
                 replies: vec![BatchReply::Ready(&["1"]), reply],
@@ -1149,6 +1242,127 @@ mod tests {
                 [vec!["1", "2", "3", "4"], vec!["2", "3", "4"]]
             );
         }
+    }
+
+    #[tokio::test]
+    async fn web_details_reopen_from_disk_and_only_batch_uncached_ids() {
+        use crate::image_cache::disk::CoverDiskCache;
+
+        let root =
+            std::env::temp_dir().join(format!("discoas-song-details-{}", rand::random::<u64>()));
+        let fixture = ScriptedBatch {
+            requests: Default::default(),
+            replies: vec![BatchReply::Ready(&["1"]), BatchReply::Ready(&["2"])],
+        };
+        let first = SongCardDto {
+            platform: platforms::names::NETEASE.into(),
+            song_id: "1".into(),
+            source_id: "old-source".into(),
+            ..Default::default()
+        };
+        let reopened = SongCardDto {
+            source_id: "new-source".into(),
+            ..first.clone()
+        };
+        {
+            let cache = Cache::new();
+            cache
+                .configure_images(
+                    Some(Arc::new(CoverDiskCache::open(&root, 1024 * 1024).unwrap())),
+                    0,
+                )
+                .await;
+            let details = load_batch_canonical_details(
+                &json!({}),
+                &[first],
+                &fixture,
+                Some(&cache),
+                "old",
+                None,
+            )
+            .await;
+            assert_eq!(details["1"].as_ref().unwrap().name, "Track 1");
+        }
+        let cache = Cache::new();
+        let disk = Arc::new(CoverDiskCache::open(&root, 1024 * 1024).unwrap());
+        cache.configure_images(Some(disk.clone()), 0).await;
+        let single = load_canonical_detail(&json!({}), &reopened, &fixture, Some(&cache), "new")
+            .await
+            .unwrap();
+        assert_eq!(single.name, "Track 1");
+        let second = SongCardDto {
+            song_id: "2".into(),
+            ..reopened.clone()
+        };
+        let details = load_batch_canonical_details(
+            &json!({}),
+            &[reopened, second],
+            &fixture,
+            Some(&cache),
+            "new",
+            None,
+        )
+        .await;
+        assert_eq!(details["1"].as_ref().unwrap().name, "Track 1");
+        assert_eq!(details["2"].as_ref().unwrap().name, "Track 2");
+        assert_eq!(*fixture.requests.lock().unwrap(), [vec!["1"], vec!["2"]]);
+        assert!(disk.bytes() > 0);
+        cache.clear_caches().await.unwrap();
+        assert_eq!(disk.bytes(), 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn retry_after_applies_to_misses_in_other_discovery_queues() {
+        let fixture = ScriptedBatch {
+            requests: Default::default(),
+            replies: vec![BatchReply::Ready(&["1"]), BatchReply::RateLimited],
+        };
+        let cache = Cache::new();
+        let hand = Cache::independent(&cache);
+        let song = |id: &str| SongCardDto {
+            platform: platforms::names::NETEASE.into(),
+            song_id: id.into(),
+            ..Default::default()
+        };
+        let warm = load_batch_canonical_details(
+            &json!({}),
+            &[song("1")],
+            &fixture,
+            Some(&cache),
+            "s",
+            None,
+        )
+        .await;
+        assert!(warm["1"].is_ok());
+        let rejected = load_batch_canonical_details(
+            &json!({}),
+            &[song("2")],
+            &fixture,
+            Some(&cache),
+            "s",
+            None,
+        )
+        .await;
+        assert_eq!(
+            rejected["2"].as_ref().unwrap_err().diagnostic_code(),
+            "http_429"
+        );
+        let cooled = load_batch_canonical_details(
+            &json!({}),
+            &[song("1"), song("2")],
+            &fixture,
+            Some(&hand),
+            "t",
+            None,
+        )
+        .await;
+        assert!(cooled["1"].is_ok());
+        assert_eq!(
+            cooled["2"].as_ref().unwrap_err().diagnostic_code(),
+            "detail_cooldown"
+        );
+        assert_eq!(*fixture.requests.lock().unwrap(), [vec!["1"], vec!["2"]]);
     }
 
     #[tokio::test]

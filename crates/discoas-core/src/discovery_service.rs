@@ -19,12 +19,13 @@ use crate::{
         HistoryMutationDto, PlaySongArgs, SongCardDto,
     },
     settings::music_setting::{
-        DiscoveryWeightingMode, HistoryExclusion, MusicSetting, SourceConfig,
+        DiscoveryWeightingMode, HistoryExclusion, MusicSetting, SourceConfig, MAX_PRELOAD_BATCHES,
     },
     storage::LibraryStore,
 };
 use std::{
     collections::{HashMap, HashSet},
+    future::Future,
     path::Path,
     sync::Arc,
     time::Duration,
@@ -32,6 +33,8 @@ use std::{
 use tokio::time::Instant;
 
 pub const BATCH_PREPARATION_TIMEOUT: Duration = Duration::from_secs(45);
+pub const DISCOVERY_CANCELLED: &str = "发现已取消";
+const PRELOADED_COVERS_IN_MEMORY: usize = 5;
 
 /// Whether selecting a batch changed the currently presented songs.
 pub struct DiscoveryBatch {
@@ -44,6 +47,7 @@ pub struct DiscoveryBatch {
 pub struct ReplacementTicket {
     epoch: u64,
     generation: u64,
+    cancel_version: u64,
     index: usize,
     original: PlaySongArgs,
     setting: MusicSetting,
@@ -106,7 +110,10 @@ pub struct DiscoveryService {
     cache: Arc<Cache>,
     history: HistoryStore,
     hand_discovery: bool,
+    detail_log: Option<Arc<DetailLog>>,
 }
+
+type DetailLog = dyn Fn(&str, &str, &str) + Send + Sync;
 
 impl DiscoveryService {
     /// `user_data` is the existing data root, not its parent configuration directory.
@@ -116,6 +123,7 @@ impl DiscoveryService {
             cache,
             history: HistoryStore::new(user_data.as_ref()),
             hand_discovery: false,
+            detail_log: None,
         }
     }
 
@@ -124,6 +132,14 @@ impl DiscoveryService {
             hand_discovery: true,
             ..Self::new(user_data, cache)
         }
+    }
+
+    pub fn with_detail_log(
+        mut self,
+        log: impl Fn(&str, &str, &str) + Send + Sync + 'static,
+    ) -> Self {
+        self.detail_log = Some(Arc::new(log));
+        self
     }
 
     fn settings(&self) -> Result<MusicSetting, String> {
@@ -363,6 +379,7 @@ impl DiscoveryService {
             &inputs.excluded,
             &inputs.weights,
             None,
+            "preview",
         )
         .await
         .map(|batch| batch.songs)
@@ -370,49 +387,60 @@ impl DiscoveryService {
 
     /// One captured source pool, exclusion set and weight map can serve the queue
     /// check, several preloaded batches and their status in one operation.
-    async fn prepare_parts(
-        &self,
-        setting: &MusicSetting,
+    fn prepare_parts<'a>(
+        &'a self,
+        setting: &'a MusicSetting,
         deadline: Duration,
-        snapshot: &SourcePool,
-        excluded: &HashSet<String>,
-        weights: &HashMap<String, f64>,
+        snapshot: &'a SourcePool,
+        excluded: &'a HashSet<String>,
+        weights: &'a HashMap<String, f64>,
         existing: Option<Vec<SongCardDto>>,
-    ) -> Result<PreparedCards, String> {
-        let deadline = Instant::now() + deadline;
-        let mut batch = load_pool_batch(
-            snapshot,
-            setting,
-            &self.cache,
-            excluded,
-            weights,
-            deadline,
-            existing,
-        )
-        .await
-        .map_err(|error| match error {
-            crate::error::AppError::Json(_) => "本地歌单缓存不可用，请到歌单页更新此歌单".into(),
-            crate::error::AppError::Platform(message) => message,
-            other => other.to_string(),
-        })?;
-        batch.complete &=
-            prepare_batch_covers_until(&self.cache, &mut batch.songs, Some(deadline)).await;
-        for song in &batch.songs {
-            if let Some(url) = song
-                .real_cover_url
-                .as_ref()
-                .filter(|url| **url != song.album_pic_url)
-            {
-                if tokio::time::timeout_at(deadline, prepare_song_cover(&self.cache, url))
-                    .await
-                    .is_err()
+        stage: &'a str,
+    ) -> impl Future<Output = Result<PreparedCards, String>> + Send + 'a {
+        // Keep preparation's network futures off the invoke stack, even for a cached draw.
+        Box::pin(async move {
+            let deadline = Instant::now() + deadline;
+            let mut batch = load_pool_batch(
+                snapshot,
+                setting,
+                &self.cache,
+                excluded,
+                weights,
+                deadline,
+                existing,
+                &|code| {
+                    if let Some(log) = &self.detail_log {
+                        log(stage, &snapshot.playlist().platform, code);
+                    }
+                },
+            )
+            .await
+            .map_err(|error| match error {
+                crate::error::AppError::Json(_) => {
+                    "本地歌单缓存不可用，请到歌单页更新此歌单".into()
+                }
+                crate::error::AppError::Platform(message) => message,
+                other => other.to_string(),
+            })?;
+            batch.complete &=
+                prepare_batch_covers_until(&self.cache, &mut batch.songs, Some(deadline)).await;
+            for song in &batch.songs {
+                if let Some(url) = song
+                    .real_cover_url
+                    .as_ref()
+                    .filter(|url| **url != song.album_pic_url)
                 {
-                    batch.complete = false;
-                    break;
+                    if tokio::time::timeout_at(deadline, prepare_song_cover(&self.cache, url))
+                        .await
+                        .is_err()
+                    {
+                        batch.complete = false;
+                        break;
+                    }
                 }
             }
-        }
-        Ok(batch)
+            Ok(batch)
+        })
     }
 
     /// Recover older prepared data through the same retry and refill used by a new draw.
@@ -420,9 +448,21 @@ impl DiscoveryService {
         &self,
         setting: &MusicSetting,
         inputs: &SamplingInputs,
-        songs: Vec<SongCardDto>,
+        mut songs: Vec<SongCardDto>,
     ) -> Result<Vec<SongCardDto>, String> {
         if songs.iter().all(SongCardDto::details_ready) {
+            if songs.iter().any(|song| {
+                !song.album_pic_url.is_empty()
+                    && song.cover_data_uri.is_none()
+                    && song.cover_error.is_none()
+            }) {
+                Box::pin(prepare_batch_covers_until(
+                    &self.cache,
+                    &mut songs,
+                    Some(Instant::now() + BATCH_PREPARATION_TIMEOUT),
+                ))
+                .await;
+            }
             return Ok(songs);
         }
         let mut excluded = inputs.excluded.clone();
@@ -445,6 +485,7 @@ impl DiscoveryService {
             &excluded,
             &inputs.weights,
             Some(songs),
+            "discover",
         )
         .await
         .map(|batch| batch.songs)
@@ -452,8 +493,10 @@ impl DiscoveryService {
 
     /// Select a prepared batch, or preserve the currently presented batch.
     pub async fn discover(&self, force: bool) -> Result<DiscoveryBatch, String> {
+        let cancel_version = self.cache.discovery_cancel_version();
         let guard = self.cache.operation.lock().await;
-        self.discover_in_operation(force, &guard).await
+        self.discover_in_operation_at(force, cancel_version, &guard)
+            .await
     }
 
     /// For hosts that must notify observers before releasing `Cache::operation`.
@@ -461,8 +504,22 @@ impl DiscoveryService {
     pub async fn discover_in_operation(
         &self,
         force: bool,
+        guard: &tokio::sync::MutexGuard<'_, ()>,
+    ) -> Result<DiscoveryBatch, String> {
+        self.discover_in_operation_at(force, self.cache.discovery_cancel_version(), guard)
+            .await
+    }
+
+    /// Use the version captured before waiting for the operation lock.
+    pub async fn discover_in_operation_at(
+        &self,
+        force: bool,
+        cancel_version: u64,
         _guard: &tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<DiscoveryBatch, String> {
+        if self.cache.discovery_cancel_version() != cancel_version {
+            return Err(DISCOVERY_CANCELLED.into());
+        }
         // One settings read and one sampling capture serve the current-batch
         // check, the fallback preparation and the published status.
         let setting = self.settings()?;
@@ -474,7 +531,13 @@ impl DiscoveryService {
             if let Some(songs) = current {
                 let (songs, newly_selected) = if songs.iter().any(|song| !song.details_ready()) {
                     let original = play_args(&songs);
-                    let repaired = match self.repair_failed_batch(&setting, &inputs, songs).await {
+                    let repaired = match self
+                        .while_discovering(
+                            cancel_version,
+                            self.repair_failed_batch(&setting, &inputs, songs),
+                        )
+                        .await
+                    {
                         Ok(repaired) => repaired,
                         Err(error) => {
                             self.cache.release_current_batch().await;
@@ -524,10 +587,14 @@ impl DiscoveryService {
                             .all(|song| !inputs.excluded.contains(&song.song_id))
                     {
                         restored = returned;
-                        let reusable = (returned
-                            && batch.iter().any(|song| !song.details_ready()))
-                        .then(|| batch.clone());
-                        match self.repair_failed_batch(&setting, &inputs, batch).await {
+                        let reusable = returned.then(|| batch.clone());
+                        match self
+                            .while_discovering(
+                                cancel_version,
+                                self.repair_failed_batch(&setting, &inputs, batch),
+                            )
+                            .await
+                        {
                             Ok(batch) => break batch,
                             Err(error) => {
                                 if let Some(batch) = reusable {
@@ -540,13 +607,17 @@ impl DiscoveryService {
                 }
                 None => {
                     break self
-                        .prepare_parts(
-                            &setting,
-                            BATCH_PREPARATION_TIMEOUT,
-                            &inputs.snapshot,
-                            &inputs.excluded,
-                            &inputs.weights,
-                            None,
+                        .while_discovering(
+                            cancel_version,
+                            self.prepare_parts(
+                                &setting,
+                                BATCH_PREPARATION_TIMEOUT,
+                                &inputs.snapshot,
+                                &inputs.excluded,
+                                &inputs.weights,
+                                None,
+                                "discover",
+                            ),
                         )
                         .await?
                         .songs;
@@ -569,15 +640,34 @@ impl DiscoveryService {
         })
     }
 
+    async fn while_discovering<T>(
+        &self,
+        version: u64,
+        task: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        tokio::select! {
+            biased;
+            _ = self.cache.discovery_cancelled(version) => Err(DISCOVERY_CANCELLED.into()),
+            result = task => result,
+        }
+    }
+
     /// Fill the configured queue. Calls share one worker and reject obsolete generations.
     pub async fn preload(&self) -> Result<(), String> {
+        self.preload_at(self.cache.discovery_cancel_version()).await
+    }
+
+    pub async fn preload_at(&self, cancel_version: u64) -> Result<(), String> {
+        if cancel_version != self.cache.discovery_cancel_version() {
+            return Ok(());
+        }
         let Some(_worker) = self.cache.try_preload_guard() else {
             return Ok(());
         };
-        self.fill_preload().await
+        self.fill_preload(cancel_version).await
     }
 
-    async fn fill_preload(&self) -> Result<(), String> {
+    async fn fill_preload(&self, cancel_version: u64) -> Result<(), String> {
         // Settings, source and exclusions are captured once per generation;
         // queued batches only change the reserved set between loop rounds.
         let mut generation = self.cache.generation();
@@ -586,6 +676,12 @@ impl DiscoveryService {
         let mut dedup_plan: Option<(HashSet<String>, usize)> = None;
         let mut dedup_excluded: Option<HashSet<String>> = None;
         loop {
+            // Foreground operations get the first chance to use newly available slots.
+            tokio::select! {
+                biased;
+                _ = self.cache.discovery_cancelled(cancel_version) => return Ok(()),
+                guard = self.cache.operation.lock() => drop(guard),
+            }
             if self.cache.generation() != generation {
                 generation = self.cache.generation();
                 setting = self.settings()?;
@@ -595,7 +691,8 @@ impl DiscoveryService {
             }
             if setting.preload_batch_count == 0
                 || setting.sources.iter().all(|source| !source.enabled)
-                || self.cache.batch_count().await >= setting.preload_batch_count.min(5) as usize
+                || self.cache.batch_count().await
+                    >= setting.preload_batch_count.min(MAX_PRELOAD_BATCHES) as usize
             {
                 return Ok(());
             }
@@ -635,6 +732,7 @@ impl DiscoveryService {
             };
             let prepared = tokio::select! {
                 biased;
+                _ = self.cache.discovery_cancelled(cancel_version) => return Ok(()),
                 _ = self.cache.generation_changed(generation) => continue,
                 prepared = self.prepare_parts(
                     &setting,
@@ -643,12 +741,22 @@ impl DiscoveryService {
                     excluded,
                     &inputs.weights,
                     None,
+                    "preload",
                 ) => prepared,
             };
             match prepared {
-                Ok(batch) => {
+                Ok(mut batch) => {
+                    if cancel_version != self.cache.discovery_cancel_version() {
+                        return Ok(());
+                    }
                     if !batch.complete {
                         return Err("预加载未能准备完整批次".into());
+                    }
+                    if self.cache.batch_count().await >= PRELOADED_COVERS_IN_MEMORY {
+                        crate::image_cache::release_disk_backed_covers(
+                            &self.cache,
+                            &mut batch.songs,
+                        );
                     }
                     self.cache
                         .push_if_current_with_dedup(
@@ -787,6 +895,7 @@ impl DiscoveryService {
         Ok(ReplacementTicket {
             epoch,
             generation: self.cache.generation(),
+            cancel_version: self.cache.discovery_cancel_version(),
             index,
             original: args.clone(),
             setting,
@@ -814,38 +923,48 @@ impl DiscoveryService {
             code,
             message,
         };
-        let deadline = Instant::now() + BATCH_PREPARATION_TIMEOUT;
-        let mut song = tokio::time::timeout_at(
-            deadline,
-            load_snapshot_card(
-                &ticket.source_data,
-                &ticket.setting,
-                &self.cache,
-                ticket.candidate.clone(),
-            ),
-        )
-        .await
-        .map_err(|_| failure("detail_timeout".into(), "网络连接超时".into()))?
-        .map_err(|error| {
-            failure(
-                format!("detail_{}", error.diagnostic_code()),
-                "歌曲信息不可用，请重试".into(),
+        let preparing = Box::pin(async {
+            let deadline = Instant::now() + BATCH_PREPARATION_TIMEOUT;
+            let mut song = tokio::time::timeout_at(
+                deadline,
+                load_snapshot_card(
+                    &ticket.source_data,
+                    &ticket.setting,
+                    &self.cache,
+                    ticket.candidate.clone(),
+                ),
             )
-        })?;
-        song.cover_data_uri = tokio::time::timeout_at(
-            deadline,
-            prepare_song_cover(&self.cache, &song.album_pic_url),
-        )
-        .await
-        .map_err(|_| failure("cover_timeout".into(), "网络连接超时".into()))?
-        .map_err(|error| {
-            let code = if error == "封面不是支持的图片格式" {
-                "cover_invalid_format"
-            } else {
-                "cover_load_failed"
-            };
-            failure(code.into(), error)
-        })?;
+            .await
+            .map_err(|_| failure("detail_timeout".into(), "网络连接超时".into()))?
+            .map_err(|error| {
+                failure(
+                    format!("detail_{}", error.diagnostic_code()),
+                    "歌曲信息不可用，请重试".into(),
+                )
+            })?;
+            song.cover_data_uri = tokio::time::timeout_at(
+                deadline,
+                prepare_song_cover(&self.cache, &song.album_pic_url),
+            )
+            .await
+            .map_err(|_| failure("cover_timeout".into(), "网络连接超时".into()))?
+            .map_err(|error| {
+                let code = if error == "封面不是支持的图片格式" {
+                    "cover_invalid_format"
+                } else {
+                    "cover_load_failed"
+                };
+                failure(code.into(), error)
+            })?;
+            Ok(song)
+        });
+        let song = tokio::select! {
+            biased;
+            _ = self.cache.discovery_cancelled(ticket.cancel_version) => {
+                return Err(failure("cancelled".into(), DISCOVERY_CANCELLED.into()));
+            }
+            result = preparing => result?,
+        };
         Ok(PreparedReplacement { ticket, song })
     }
 
@@ -857,6 +976,7 @@ impl DiscoveryService {
         let ticket = prepared.ticket;
         if self.cache.current_batch_epoch() != ticket.epoch
             || self.cache.generation() != ticket.generation
+            || self.cache.discovery_cancel_version() != ticket.cancel_version
             || !self
                 .settings()?
                 .has_same_discovery_configuration(&ticket.setting)
@@ -906,6 +1026,7 @@ impl DiscoveryService {
 
     /// Preserve or release songs according to the existing cancel preference.
     pub async fn cancel(&self) -> Result<(), String> {
+        self.cache.signal_discovery_cancel();
         let guard = self.cache.operation.lock().await;
         self.cancel_in_operation(&guard).await
     }
@@ -1857,6 +1978,74 @@ mod tests {
         assert!(service.preload().await.is_err());
         assert!(!cache.is_preloading());
         assert!(cache.current_batch.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_foreground_preparation_before_the_operation_lock() {
+        let fixture = Fixture::new();
+        fixture.settings(true);
+        fixture.source();
+        let cache = Cache::new();
+        let service = fixture.service(cache.clone());
+        let cover = fixture.0.join("cover.png").to_string_lossy().into_owned();
+        let lock = cache.image_request_lock(&cover).await;
+        let held = lock.lock().await;
+        let discovery = tokio::spawn({
+            let service = service.clone();
+            async move { service.discover(false).await }
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while Arc::strong_count(&lock) < 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("preparation reached the blocked cover");
+        tokio::time::timeout(Duration::from_secs(2), service.cancel())
+            .await
+            .expect("cancel must not wait for the blocked cover")
+            .unwrap();
+        assert!(matches!(discovery.await.unwrap(), Err(error) if error == DISCOVERY_CANCELLED));
+        assert!(cache.current_batch.lock().await.is_none());
+        assert!(service.history().unwrap().is_empty());
+        drop(held);
+        assert_eq!(service.discover(false).await.unwrap().songs.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn deep_preload_queue_restores_disk_backed_covers_before_returning_cards() {
+        let fixture = Fixture::new();
+        fixture.settings(true);
+        fixture.source_many(24);
+        fixture.configure(|settings| {
+            settings.preload_batch_count = 7;
+            settings.mystery_songs_enabled = false;
+        });
+        let cache = Cache::new();
+        let disk =
+            crate::image_cache::disk::CoverDiskCache::open(&fixture.0.join("cache"), 128 * 1024)
+                .unwrap();
+        cache.configure_images(Some(Arc::new(disk)), 0).await;
+        let service = fixture.service(cache.clone());
+
+        service.preload().await.unwrap();
+        assert_eq!(cache.batch_count().await, 7);
+        for _ in 0..PRELOADED_COVERS_IN_MEMORY {
+            assert!(cache
+                .pop_batch()
+                .await
+                .unwrap()
+                .iter()
+                .all(|song| song.cover_data_uri.is_some()));
+        }
+        assert!(cache
+            .pop_batch()
+            .await
+            .unwrap()
+            .iter()
+            .all(|song| song.cover_data_uri.is_none()));
+        let batch = service.discover(false).await.unwrap();
+        assert!(batch.songs.iter().all(|song| song.cover_data_uri.is_some()));
     }
 
     #[tokio::test]

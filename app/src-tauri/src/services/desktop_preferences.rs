@@ -41,7 +41,7 @@ impl Default for DesktopPreferences {
             browser_playback_mode: "extension".into(),
             rendering_mode: "auto".into(),
             cache_directory: String::new(),
-            cache_limit_mb: 1024,
+            cache_limit_mb: 1280,
             memory_cache_limit_mb: 64,
         }
     }
@@ -125,7 +125,7 @@ mod tests {
     fn cache_defaults_and_validation_preserve_old_desktop_settings() {
         let old: DesktopPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(old.cache_directory, "");
-        assert_eq!(old.cache_limit_mb, 1024);
+        assert_eq!(old.cache_limit_mb, 1280);
         assert_eq!(old.memory_cache_limit_mb, 64);
         assert!(old.validate().is_ok());
         let mut invalid = old.clone(); invalid.cache_directory = "relative/cache".into();
