@@ -291,6 +291,7 @@ pub(crate) async fn load_pool_batch(
     weights: &HashMap<String, f64>,
     deadline: Instant,
     existing: Option<Vec<SongCardDto>>,
+    background: bool,
     report_failure: &(dyn Fn(&str) + Sync),
 ) -> AppResult<PreparedCards> {
     let slots = match existing {
@@ -317,6 +318,7 @@ pub(crate) async fn load_pool_batch(
         deadline,
         slots,
         loader.as_ref(),
+        background,
         report_failure,
     )
     .await
@@ -331,6 +333,7 @@ async fn fill_pool_slots(
     deadline: Instant,
     mut slots: Vec<SongCardDto>,
     loader: &dyn SongDetailLoader,
+    background: bool,
     report_failure: &(dyn Fn(&str) + Sync),
 ) -> AppResult<PreparedCards> {
     let desired = slots.len();
@@ -369,6 +372,7 @@ async fn fill_pool_slots(
                 loader,
                 Some(cache),
                 Some(deadline),
+                background,
             )
             .await;
             if let Some(code) = loaded.diagnostic {
@@ -381,6 +385,17 @@ async fn fill_pool_slots(
                 blocked = true;
                 break;
             }
+        }
+        if blocked
+            && !background
+            && loader.persistent_details()
+            && cache.detail_on_cooldown(&pool.playlist().platform)
+        {
+            let _ = until(
+                Some(deadline),
+                refill_from_cache(pool, setting, cache, &mut attempted, weights, &mut slots),
+            )
+            .await;
         }
         if blocked || round == MAX_REFILL_ROUNDS {
             break;
@@ -449,6 +464,7 @@ async fn load_prepared_batch(
         loader,
         cache,
         None,
+        false,
     )
     .await
     .songs)
@@ -479,11 +495,19 @@ async fn load_selected_cards(
     loader: &dyn SongDetailLoader,
     cache: Option<&Cache>,
     deadline: Option<Instant>,
+    background: bool,
 ) -> LoadedCards {
     if loader.supports_batch_details() {
-        let mut details =
-            load_batch_canonical_details(source_data, &selected, loader, cache, snapshot, deadline)
-                .await;
+        let mut details = load_batch_canonical_details(
+            source_data,
+            &selected,
+            loader,
+            cache,
+            snapshot,
+            deadline,
+            background,
+        )
+        .await;
         let failure = details
             .values()
             .filter_map(|detail| detail.as_ref().err())
@@ -667,9 +691,85 @@ fn assemble_card(
     song
 }
 
+fn web_detail_key(platform: &str, id: &str) -> String {
+    format!("web-song-v1:{platform}:{id}")
+}
+
+/// Restrict a draw to the current pool's cached IDs. Hashing the keys uses the
+/// existing disk index off the async executor, without opening every detail file.
+pub(crate) async fn exclude_uncached(
+    playlist: &Playlist,
+    cache: &Cache,
+    excluded: &mut HashSet<String>,
+) {
+    let memory = cache.memory_detail_keys().await;
+    let disk = cache.image_disk();
+    let platform = playlist.platform.clone();
+    let ids = playlist.song_ids.clone();
+    if let Ok(absent) = tokio::task::spawn_blocking(move || {
+        ids.into_iter()
+            .filter(|id| {
+                let key = web_detail_key(&platform, id);
+                !memory.contains(&key) && !disk.as_ref().is_some_and(|d| d.contains_detail(&key))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    {
+        excluded.extend(absent);
+    }
+}
+
+async fn refill_from_cache(
+    pool: &super::source_snapshot::SourcePool,
+    setting: &MusicSetting,
+    cache: &Cache,
+    attempted: &mut HashSet<String>,
+    weights: &HashMap<String, f64>,
+    slots: &mut [SongCardDto],
+) {
+    let mut holes = slots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, song)| (!song.details_ready()).then_some(i))
+        .rev()
+        .collect::<Vec<_>>();
+    if holes.is_empty() {
+        return;
+    }
+    exclude_uncached(pool.playlist(), cache, attempted).await;
+    // A file in the index may be expired, corrupt or concurrently evicted.
+    for _ in 0..=MAX_REFILL_ROUNDS {
+        let Ok(draw) =
+            select_batch_weighted(pool.playlist(), holes.len(), false, 0, attempted, weights)
+        else {
+            break;
+        };
+        for mut song in draw.songs {
+            attempted.insert(song.song_id.clone());
+            let key = web_detail_key(&song.platform, &song.song_id);
+            let Some(detail) = cache.read_song_detail(&key, true).await else {
+                continue;
+            };
+            let index = holes.pop().unwrap();
+            song.mystery_mode = slots[index].mystery_mode;
+            let source = pool.assign_source(&mut song);
+            slots[index] = assemble_card(
+                song,
+                &pool.sources[source].raw,
+                setting,
+                Ok::<_, AppError>(detail),
+            );
+        }
+        if holes.is_empty() {
+            break;
+        }
+    }
+}
+
 fn detail_key(song: &SongCardDto, snapshot: &str, persistent: bool) -> String {
     if persistent {
-        return format!("web-song-v1:{}:{}", song.platform, song.song_id);
+        return web_detail_key(&song.platform, &song.song_id);
     }
     format!(
         "{snapshot}:{}:{}:{}:{}",
@@ -694,6 +794,9 @@ async fn load_detail_with_retry(
     let request = || async {
         if cache.is_some_and(|cache| cache.detail_on_cooldown(&song.platform)) {
             return Err(detail_cooldown());
+        }
+        if let Some(cache) = cache.filter(|_| loader.persistent_details()) {
+            cache.count_detail_request(false);
         }
         let result = loader
             .load_song_detail(source_data, &song.song_id, false, "")
@@ -723,6 +826,7 @@ async fn load_batch_canonical_details(
     cache: Option<&Cache>,
     snapshot: &str,
     deadline: Option<Instant>,
+    background: bool,
 ) -> HashMap<String, Result<platforms::SongDetail, Arc<AppError>>> {
     let mut prepared = HashMap::new();
     let persistent = loader.persistent_details();
@@ -751,36 +855,50 @@ async fn load_batch_canonical_details(
                 locks.push(cache.detail_request_lock(key).await);
             }
         }
-        let mut guards = Vec::new();
-        for lock in &locks {
-            guards.push(lock.lock().await);
-        }
-        let mut pending = Vec::new();
-        for (id, key) in missing {
-            match if let Some(cache) = cache {
-                cache.read_song_detail(&key, persistent).await
+        let mut retry = false;
+        while !missing.is_empty() {
+            let mut guards = Vec::new();
+            for lock in &locks {
+                guards.push(lock.lock().await);
+            }
+            let mut pending = Vec::new();
+            for (id, key) in missing {
+                match if let Some(cache) = cache {
+                    cache.read_song_detail(&key, persistent).await
+                } else {
+                    None
+                } {
+                    Some(detail) => {
+                        prepared.insert(id, Ok(detail));
+                    }
+                    None => pending.push((id, key)),
+                }
+            }
+            if pending.is_empty() {
+                break;
+            }
+            let slot = if let Some(cache) = cache {
+                Some(cache.detail_slot().await)
             } else {
                 None
-            } {
-                Some(detail) => {
-                    prepared.insert(id, Ok(detail));
-                }
-                None => pending.push((id, key)),
-            }
-        }
-        if pending.is_empty() {
-            return;
-        }
-        let _slot = if let Some(cache) = cache {
-            Some(cache.detail_slot().await)
-        } else {
-            None
-        };
-        for retry in [false, true] {
+            };
             let ids: Vec<_> = pending.iter().map(|(id, _)| id.clone()).collect();
             let result = if cache.is_some_and(|cache| cache.detail_on_cooldown(platform)) {
                 Err(detail_cooldown())
             } else {
+                if let Some(cache) = cache.filter(|_| persistent) {
+                    if background {
+                        if let Some(next) = cache.preload_delay(platform) {
+                            // A foreground draw may take these IDs while we wait.
+                            drop(slot);
+                            drop(guards);
+                            missing = pending;
+                            tokio::time::sleep_until(next).await;
+                            continue;
+                        }
+                    }
+                    cache.count_detail_request(background);
+                }
                 loader.load_batch_details(source_data, &ids).await
             };
             match result {
@@ -825,6 +943,10 @@ async fn load_batch_canonical_details(
             if pending.is_empty() {
                 break;
             }
+            drop(slot);
+            drop(guards);
+            missing = pending;
+            retry = true;
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
     };
@@ -1177,6 +1299,7 @@ mod tests {
             deadline,
             slots,
             loader,
+            false,
             &|_| {},
         )
         .await
@@ -1245,6 +1368,57 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn paced_preloads_release_song_locks_and_reuse_foreground_results() {
+        let cache = Cache::new();
+        let loader = ScriptedBatch {
+            requests: Default::default(),
+            replies: vec![
+                BatchReply::Ready(&["1"]),
+                BatchReply::Ready(&["2"]),
+                BatchReply::Ready(&["3"]),
+            ],
+        };
+        let fetch = async |id: &str, background| {
+            let song = SongCardDto {
+                platform: platforms::names::NETEASE.into(),
+                song_id: id.into(),
+                ..Default::default()
+            };
+            load_batch_canonical_details(
+                &json!({}),
+                &[song],
+                &loader,
+                Some(&cache),
+                "s",
+                None,
+                background,
+            )
+            .await
+        };
+        let start = Instant::now();
+        assert!(fetch("1", true).await["1"].is_ok());
+        let pending = fetch("2", true);
+        tokio::pin!(pending);
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("background request was not paced"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert!(fetch("2", false).await["2"].is_ok());
+        assert_eq!(Instant::now(), start);
+        assert!(pending.await["2"].is_ok());
+        assert!(fetch("3", true).await["3"].is_ok());
+        assert_eq!(
+            Instant::now() - start,
+            std::time::Duration::from_millis(500)
+        );
+        assert_eq!(
+            *loader.requests.lock().unwrap(),
+            [vec!["1"], vec!["2"], vec!["3"]]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn retry_after_applies_to_misses_in_other_discovery_queues() {
         let fixture = ScriptedBatch {
             requests: Default::default(),
@@ -1269,6 +1443,7 @@ mod tests {
             Some(&cache),
             "s",
             None,
+            false,
         )
         .await;
         assert!(warm["1"].is_ok());
@@ -1279,6 +1454,7 @@ mod tests {
             Some(&cache),
             "s",
             None,
+            false,
         )
         .await;
         assert_eq!(
@@ -1293,6 +1469,7 @@ mod tests {
             Some(&hand),
             "t",
             None,
+            false,
         )
         .await;
         assert!(cooled["1"].is_ok());
@@ -1305,9 +1482,16 @@ mod tests {
             platform: platforms::names::QQ.into(),
             ..song("2")
         };
-        let qq =
-            load_batch_canonical_details(&json!({}), &[other], &fixture, Some(&hand), "t", None)
-                .await;
+        let qq = load_batch_canonical_details(
+            &json!({}),
+            &[other],
+            &fixture,
+            Some(&hand),
+            "t",
+            None,
+            false,
+        )
+        .await;
         assert!(qq["2"].is_ok());
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
         let recovered = load_batch_canonical_details(
@@ -1317,6 +1501,7 @@ mod tests {
             Some(&cache),
             "s",
             None,
+            false,
         )
         .await;
         assert!(recovered["2"].is_ok());

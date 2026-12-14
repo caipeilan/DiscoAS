@@ -3,7 +3,10 @@
 use crate::{
     core::{
         cache::Cache,
-        discover::{load_pool_batch, load_snapshot_card, select_batch_weighted, PreparedCards},
+        discover::{
+            exclude_uncached, load_pool_batch, load_snapshot_card, select_batch_weighted,
+            PreparedCards,
+        },
         playlist::SourceKind,
         source_snapshot::{SourcePool, SourceSnapshot},
     },
@@ -226,7 +229,7 @@ impl DiscoveryService {
                 .collect();
             self.cache.exclude_held_songs(&held).await;
         } else {
-            self.cache.invalidate_preloads().await;
+            self.cache.reset_preloads("hand_disabled").await;
         }
         Ok(())
     }
@@ -400,7 +403,7 @@ impl DiscoveryService {
         // Keep preparation's network futures off the invoke stack, even for a cached draw.
         Box::pin(async move {
             let deadline = Instant::now() + deadline;
-            let mut batch = load_pool_batch(
+            let result = load_pool_batch(
                 snapshot,
                 setting,
                 &self.cache,
@@ -408,14 +411,17 @@ impl DiscoveryService {
                 weights,
                 deadline,
                 existing,
+                stage == "preload",
                 &|code| {
                     if let Some(log) = &self.detail_log {
                         log(stage, &snapshot.playlist().platform, code);
                     }
                 },
             )
-            .await
-            .map_err(|error| match error {
+            .await;
+            self.cache
+                .trace_queue(stage, self.cache.batch_count().await);
+            let mut batch = result.map_err(|error| match error {
                 crate::error::AppError::Json(_) => {
                     "本地歌单缓存不可用，请到歌单页更新此歌单".into()
                 }
@@ -579,6 +585,8 @@ impl DiscoveryService {
                 Some(batch) => {
                     let returned = self.cache.take_requeued_marker(&batch).await;
                     if returned && force {
+                        self.cache
+                            .trace_queue("skip_returned", self.cache.batch_count().await);
                         continue;
                     }
                     if returned
@@ -603,6 +611,9 @@ impl DiscoveryService {
                                 return Err(error);
                             }
                         }
+                    } else {
+                        self.cache
+                            .trace_queue("skip_excluded", self.cache.batch_count().await);
                     }
                 }
                 None => {
@@ -668,9 +679,10 @@ impl DiscoveryService {
     }
 
     async fn fill_preload(&self, cancel_version: u64) -> Result<(), String> {
-        // Settings, source and exclusions are captured once per generation;
-        // queued batches only change the reserved set between loop rounds.
+        // Hard changes interrupt the current preparation. Soft weight updates
+        // only refresh sampling inputs before the next draw.
         let mut generation = self.cache.generation();
+        let mut revision = self.cache.weights_revision();
         let mut setting = self.settings()?;
         let mut inputs = self.sampling_inputs(&setting)?;
         let mut dedup_plan: Option<(HashSet<String>, usize)> = None;
@@ -682,8 +694,9 @@ impl DiscoveryService {
                 _ = self.cache.discovery_cancelled(cancel_version) => return Ok(()),
                 guard = self.cache.operation.lock() => drop(guard),
             }
-            if self.cache.generation() != generation {
+            if self.cache.generation() != generation || revision != self.cache.weights_revision() {
                 generation = self.cache.generation();
+                revision = self.cache.weights_revision();
                 setting = self.settings()?;
                 inputs = self.sampling_inputs(&setting)?;
                 dedup_plan = None;
@@ -750,6 +763,8 @@ impl DiscoveryService {
                         return Ok(());
                     }
                     if !batch.complete {
+                        self.cache
+                            .trace_queue("reject_incomplete", self.cache.batch_count().await);
                         return Err("预加载未能准备完整批次".into());
                     }
                     if self.cache.batch_count().await >= PRELOADED_COVERS_IN_MEMORY {
@@ -886,6 +901,12 @@ impl DiscoveryService {
         }
         excluded.extend(current.iter().map(|song| song.song_id.clone()));
         excluded.extend(session.replaced_song_ids);
+        if self.cache.detail_on_cooldown(&args.platform)
+            && crate::platforms::detail_loader_for(&args.platform)
+                .is_ok_and(|loader| loader.persistent_details())
+        {
+            exclude_uncached(snapshot.playlist(), &self.cache, &mut excluded).await;
+        }
         let mut candidate =
             select_batch_weighted(snapshot.playlist(), 1, false, 0, &excluded, &weights)
                 .map_err(|_| "没有可替换的歌曲".to_string())?
@@ -958,14 +979,25 @@ impl DiscoveryService {
             })?;
             Ok(song)
         });
-        let song = tokio::select! {
+        let result = tokio::select! {
             biased;
             _ = self.cache.discovery_cancelled(ticket.cancel_version) => {
                 return Err(failure("cancelled".into(), DISCOVERY_CANCELLED.into()));
             }
-            result = preparing => result?,
+            result = preparing => result,
         };
-        Ok(PreparedReplacement { ticket, song })
+        self.cache.trace_queue(
+            if result.is_ok() {
+                "replacement_ready"
+            } else {
+                "replacement_failed"
+            },
+            self.cache.batch_count().await,
+        );
+        Ok(PreparedReplacement {
+            ticket,
+            song: result?,
+        })
     }
 
     pub async fn commit_replacement_in_operation(
@@ -1015,10 +1047,13 @@ impl DiscoveryService {
         // A new visible card must not coexist in a deduplicated future batch.
         if ticket.setting.deduplicate_preloaded_batches {
             self.cache
-                .exclude_preloads(&HashSet::from([(
-                    prepared.song.platform.clone(),
-                    prepared.song.song_id.clone(),
-                )]))
+                .filter_preloads(
+                    &HashSet::from([(
+                        prepared.song.platform.clone(),
+                        prepared.song.song_id.clone(),
+                    )]),
+                    "replacement",
+                )
                 .await;
         }
         self.get_state().await
@@ -1038,8 +1073,10 @@ impl DiscoveryService {
     ) -> Result<(), String> {
         if self.settings()?.refresh_on_cancel {
             self.cache.release_current_batch().await;
+            self.cache.trace_queue("cancel", self.cache.batch_count().await);
         } else {
             self.cache.requeue_current_batch().await;
+            self.cache.trace_queue("requeue", self.cache.batch_count().await);
         }
         Ok(())
     }
@@ -1189,7 +1226,7 @@ impl DiscoveryService {
             .extend(fresh.into_iter().map(|song| song.song_id));
         drop(current_session);
         if setting.weighting_mode() != DiscoveryWeightingMode::None {
-            self.cache.invalidate_preloads().await;
+            self.cache.weights_changed();
         }
         Ok(Some(snapshot))
     }
@@ -1329,14 +1366,14 @@ impl DiscoveryService {
     /// The host holds Cache::operation and can request preload again after clearing.
     pub async fn clear_history(&self) -> Result<(), String> {
         self.history.clear().map_err(|error| error.to_string())?;
-        self.cache.invalidate_preloads().await;
+        self.cache.reset_preloads("history_clear").await;
         Ok(())
     }
 
     /// Hosts retain the operation lock while applying a complete batch edit and notifying.
     pub async fn mutate_history(&self, mutation: &HistoryMutationDto) -> Result<(), String> {
         self.history.mutate(mutation).map_err(|e| e.to_string())?;
-        self.cache.invalidate_preloads().await;
+        self.cache.reset_preloads("history_edit").await;
         Ok(())
     }
 
@@ -2012,6 +2049,40 @@ mod tests {
         assert!(service.history().unwrap().is_empty());
         drop(held);
         assert_eq!(service.discover(false).await.unwrap().songs.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn weighted_displays_keep_legal_preloads_and_replenish_one_at_a_time() {
+        for mode in [
+            DiscoveryWeightingMode::Ranked,
+            DiscoveryWeightingMode::Traditional,
+            DiscoveryWeightingMode::Rotation,
+        ] {
+            let fixture = Fixture::new();
+            fixture.settings(true);
+            fixture.source_many(100);
+            fixture.configure(|s| {
+                s.weighting_mode = mode;
+                s.preload_batch_count = 10;
+                s.deduplicate_preloaded_batches = true;
+            });
+            let cache = Cache::new();
+            let service = fixture.service(cache.clone());
+            service.preload().await.unwrap();
+            for _ in 0..12 {
+                let batch = service.discover(false).await.unwrap();
+                let next = cache.song_batches.lock().await[0][0].song_id.clone();
+                assert!(service
+                    .record_discovery_displayed(&identities(&batch.songs))
+                    .await
+                    .unwrap());
+                assert_eq!(cache.batch_count().await, 9);
+                service.cancel().await.unwrap();
+                service.preload().await.unwrap();
+                assert_eq!(cache.batch_count().await, 10);
+                assert_eq!(cache.song_batches.lock().await[0][0].song_id, next);
+            }
+        }
     }
 
     #[tokio::test]

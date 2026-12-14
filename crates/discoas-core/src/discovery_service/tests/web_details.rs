@@ -22,6 +22,12 @@ async fn with_server(test: impl AsyncFnOnce(&TcpListener)) {
 
 // Leave the response pending so a test can cancel precisely after the request arrives.
 async fn request(server: &TcpListener, platform: &str, expected: &[u64]) -> TcpStream {
+    let (stream, ids) = read_request(server, platform).await;
+    assert_eq!(ids, json!(expected));
+    stream
+}
+
+async fn read_request(server: &TcpListener, platform: &str) -> (TcpStream, Value) {
     let (stream, _) = server.accept().await.unwrap();
     let mut reader = BufReader::new(stream);
     let mut first = String::new();
@@ -54,8 +60,7 @@ async fn request(server: &TcpListener, platform: &str, expected: &[u64]) -> TcpS
         assert_eq!(data["req"]["method"], "CgiGetTrackInfo");
         data["req"]["param"]["ids"].clone()
     };
-    assert_eq!(ids, json!(expected));
-    reader.into_inner()
+    (reader.into_inner(), ids)
 }
 
 async fn respond(mut stream: TcpStream, status: &str, data: Value) {
@@ -311,7 +316,7 @@ async fn repeated_cancellation_drops_inflight_requests_then_allows_recovery() {
 }
 
 #[tokio::test]
-async fn http_and_business_errors_stop_retries_and_only_429_blocks_other_queues() {
+async fn http_and_business_405_and_429_stop_retries_across_queues() {
     with_server(async |server| {
         for (status, body, code) in [
             ("405 Method Not Allowed", json!({}), "http_405"),
@@ -335,21 +340,159 @@ async fn http_and_business_errors_stop_retries_and_only_429_blocks_other_queues(
             assert_eq!(log.try_recv().unwrap(), ("discover".into(), code.into()));
             assert!(service.history().unwrap().is_empty());
             let mini = DiscoveryService::for_hand(&fixture.0, Cache::independent(&cache));
-            if code.ends_with("429") {
-                assert!(offline(server, mini.discover(false)).await.is_err());
-                assert!(offline(server, service.preload()).await.is_err());
-                assert_eq!(
-                    log.try_recv().unwrap(),
-                    ("preload".into(), "detail_cooldown".into())
-                );
-            } else {
-                let (batch, _) = tokio::join!(
-                    mini.discover(false),
-                    success(server, &fixture, names::NETEASE, 1)
-                );
-                assert!(batch.unwrap().songs[0].details_ready());
-            }
+            assert!(offline(server, mini.discover(false)).await.is_err());
+            assert!(offline(server, service.preload()).await.is_err());
+            assert_eq!(
+                log.try_recv().unwrap(),
+                ("preload".into(), "detail_cooldown".into())
+            );
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn refused_draw_preserves_ready_cards_and_fills_mystery_from_disk_only() {
+    with_server(async |server| {
+        let fixture = netease();
+        let service = fixture.service(reopen(&fixture).await);
+        let (warm, _) = tokio::join!(
+            service.discover(false),
+            success(server, &fixture, names::NETEASE, 1)
+        );
+        let ready = warm.unwrap().songs.remove(0);
+        drop(service);
+        LibraryStore::new(fixture.0.clone())
+            .save_playlist_json(
+                names::NETEASE,
+                "123",
+                SourceKind::Playlist,
+                &json!({"song_ids":["1","2","3"]}),
+            )
+            .unwrap();
+        let cache = reopen(&fixture).await;
+        let service = fixture.service(cache.clone());
+        let setting = service.settings().unwrap();
+        let inputs = service.sampling_inputs(&setting).unwrap();
+        let mut existing = ready.clone();
+        existing.song_id = "2".into();
+        let missing = SongCardDto {
+            platform: names::NETEASE.into(),
+            song_id: "3".into(),
+            mystery_mode: true,
+            ..Default::default()
+        };
+        let prepare = |excluded| {
+            service.prepare_parts(
+                &setting,
+                BATCH_PREPARATION_TIMEOUT,
+                &inputs.snapshot,
+                excluded,
+                &inputs.weights,
+                Some(vec![existing.clone(), missing.clone()]),
+                "discover",
+            )
+        };
+        let (batch, _) = tokio::join!(prepare(&inputs.excluded), async {
+            respond(
+                request(server, names::NETEASE, &[3]).await,
+                "200 OK",
+                json!({"code":405}),
+            )
+            .await;
+        });
+        let batch = batch.unwrap();
+        assert_eq!(batch.songs.len(), 2);
+        assert_eq!(batch.songs[0].song_id, "2");
+        assert_eq!(batch.songs[1].song_id, "1");
+        assert_eq!(batch.songs[1].title, "???");
+        assert!(batch.songs.iter().all(SongCardDto::details_ready));
+        let excluded = HashSet::from(["1".to_string()]);
+        let partial = offline(server, prepare(&excluded)).await.unwrap();
+        assert_eq!(partial.songs.len(), 1);
+        assert_eq!(partial.songs[0].song_id, "2");
+        assert!(service.history().unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_discovery_requests_one_new_batch_per_display() {
+    with_server(async |server| {
+        let fixture = netease();
+        fixture.configure(|s| {
+            s.weighting_mode = DiscoveryWeightingMode::Ranked;
+            s.preload_batch_count = 10;
+            s.normal_song_count = 3;
+            s.mystery_songs_enabled = true;
+            s.mystery_song_count = 1;
+            s.deduplicate_preloaded_batches = true;
+            s.recent_exclusion_mode = HistoryExclusion::Discovered;
+            s.recent_exclusion_limit = 20;
+        });
+        let ids: Vec<_> = (1..=100).map(|n| n.to_string()).collect();
+        LibraryStore::new(fixture.0.clone())
+            .save_playlist_json(
+                names::NETEASE,
+                "123",
+                SourceKind::Playlist,
+                &json!({"song_ids":ids}),
+            )
+            .unwrap();
+        let cache = Cache::new();
+        let service = fixture.service(cache.clone());
+        static LAST_PRELOAD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        cache.set_discovery_trace(|stage, detail| {
+            if stage == "preloaded" {
+                *LAST_PRELOAD.lock().unwrap() = detail.to_owned();
+            }
+        });
+        let mut requests = 0;
+        let mut tracks = HashSet::new();
+        let serve = async {
+            loop {
+                let (stream, ids) = read_request(server, names::NETEASE).await;
+                requests += 1;
+                assert!(requests <= 15);
+                let ids = ids.as_array().unwrap();
+                assert_eq!(ids.len(), 4);
+                let songs = ids
+                    .iter()
+                    .map(|id| {
+                        assert!(tracks.insert(id.as_u64().unwrap()));
+                        json!({"id":id, "name":format!("song-{id}"),
+                        "album":{"picUrl":fixture.0.join("cover.png")}})
+                    })
+                    .collect::<Vec<_>>();
+                respond(stream, "200 OK", json!({"code":200, "songs":songs})).await;
+            }
+        };
+        let run = async {
+            service.preload().await.unwrap();
+            for _ in 0..5 {
+                let batch = service.discover(false).await.unwrap();
+                assert_eq!(batch.songs.len(), 4);
+                assert!(batch.songs[3].mystery_mode);
+                assert!(service
+                    .record_discovery_displayed(&identities(&batch.songs))
+                    .await
+                    .unwrap());
+                service.cancel().await.unwrap();
+                assert_eq!(cache.batch_count().await, 9);
+                service.preload().await.unwrap();
+                assert_eq!(cache.batch_count().await, 10);
+            }
+        };
+        tokio::select! {
+            _ = serve => unreachable!(),
+            _ = run => {}
+        }
+        assert_eq!(requests, 15);
+        assert_eq!(tracks.len(), 60);
+        let log = LAST_PRELOAD.lock().unwrap().clone();
+        assert!(log.contains("scope=main queued=10 "));
+        assert!(log.contains("foreground=0 background=15"));
+        assert_eq!(service.history().unwrap().len(), 20);
     })
     .await;
 }

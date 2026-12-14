@@ -117,10 +117,14 @@ impl AppError {
     pub(crate) fn detail_backoff(&self) -> Option<Duration> {
         match self {
             Self::HttpStatus {
-                status: 429,
+                status: 405 | 429,
                 retry_after,
             } => Some(retry_after.unwrap_or(Duration::from_secs(30))),
-            _ if matches!(self.diagnostic_code(), "http_429" | "business_429") => {
+            _ if matches!(
+                self.diagnostic_code(),
+                "http_405" | "business_405" | "http_429" | "business_429"
+            ) =>
+            {
                 Some(Duration::from_secs(30))
             }
             _ => None,
@@ -180,7 +184,7 @@ mod tests {
             .unwrap();
         let error = check_http_response(client.get(&url).send().await.unwrap()).unwrap_err();
         assert_eq!(error.diagnostic_code(), "http_405");
-        assert_eq!(error.detail_backoff(), None);
+        assert_eq!(error.detail_backoff(), Some(Duration::from_secs(30)));
         assert!(error.blocks_detail_requests());
         let error = check_http_response(client.get(&url).send().await.unwrap()).unwrap_err();
         assert_eq!(error.diagnostic_code(), "http_429");

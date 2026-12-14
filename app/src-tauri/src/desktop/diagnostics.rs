@@ -17,6 +17,14 @@ pub fn set_isolation_root(root: PathBuf) {
 /// Detailed but non-personal client-isolation trace: no titles, URLs, or
 /// credentials. Includes HWND/desktop/state for diagnosing placement failures.
 pub fn log_isolation(stage: &str, detail: &str) {
+    bounded_trace("client-isolation", stage, detail);
+}
+
+pub(crate) fn log_discovery(stage: &str, detail: &str) {
+    bounded_trace("discovery", stage, detail);
+}
+
+fn bounded_trace(name: &str, stage: &str, detail: &str) {
     let Some(root) = ISOLATION_ROOT.get() else {
         return;
     };
@@ -26,9 +34,9 @@ pub fn log_isolation(stage: &str, detail: &str) {
     if std::fs::create_dir_all(root).is_err() {
         return;
     }
-    let path = root.join("client-isolation.log");
+    let path = root.join(format!("{name}.log"));
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() >= 256 * 1024) {
-        let previous = root.join("client-isolation.previous.log");
+        let previous = root.join(format!("{name}.previous.log"));
         let _ = std::fs::remove_file(&previous);
         let _ = std::fs::rename(&path, previous);
     }

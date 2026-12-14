@@ -206,6 +206,8 @@ pub fn run() {
             paths::init_user_data_dirs(app.handle())?;
             if let Ok(root) = paths::user_data_dir(app.handle()) {
                 desktop::diagnostics::set_isolation_root(root.join("logs"));
+                app.state::<std::sync::Arc<core::cache::Cache>>()
+                    .set_discovery_trace(desktop::diagnostics::log_discovery);
             }
             services::preferences::disable_unavailable_auto_play(
                 &paths::music_setting_path(app.handle())?,

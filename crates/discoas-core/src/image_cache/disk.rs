@@ -123,6 +123,13 @@ impl CoverDiskCache {
             .filter(|bytes| super::image_mime(bytes).is_some())
     }
 
+    /// Index membership is a hint only. The selected entry still needs full validation.
+    pub(crate) fn contains_detail(&self, key: &str) -> bool {
+        let path = super::disk_path(&self.directory, key).with_extension("song-detail");
+        let state = self.state.lock().unwrap();
+        state.active && state.entries.contains_key(&path)
+    }
+
     pub(crate) fn read_detail(&self, key: &str) -> Option<SongDetail> {
         let path = super::disk_path(&self.directory, key).with_extension("song-detail");
         let entry: StoredDetail =

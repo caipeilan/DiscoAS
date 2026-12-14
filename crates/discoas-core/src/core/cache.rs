@@ -113,7 +113,16 @@ struct DetailCache {
     clock: u64,
 }
 
+#[derive(Default)]
+struct DiscoveryCounters {
+    memory: AtomicU64,
+    disk: AtomicU64,
+    foreground: AtomicU64,
+    background: AtomicU64,
+}
+
 struct Resources {
+    trace: std::sync::OnceLock<fn(&str, &str)>,
     images: Mutex<ImageCache>,
     image_budget: AtomicUsize,
     image_epoch: AtomicU64,
@@ -121,6 +130,8 @@ struct Resources {
     details: Mutex<DetailCache>,
     detail_requests: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     detail_slots: Semaphore,
+    weights_revision: AtomicU64,
+    next_preload_request: std::sync::Mutex<HashMap<String, tokio::time::Instant>>,
     detail_backoff: std::sync::Mutex<HashMap<String, tokio::time::Instant>>,
     image_requests: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     sources: SourceSnapshots,
@@ -129,6 +140,7 @@ struct Resources {
 impl Default for Resources {
     fn default() -> Self {
         Self {
+            trace: Default::default(),
             images: Mutex::new(ImageCache::default()),
             image_budget: AtomicUsize::new(IMAGE_BUDGET),
             image_epoch: AtomicU64::new(0),
@@ -136,6 +148,8 @@ impl Default for Resources {
             details: Mutex::new(DetailCache::default()),
             detail_requests: Mutex::new(HashMap::new()),
             detail_slots: Semaphore::new(4),
+            weights_revision: AtomicU64::new(0),
+            next_preload_request: Default::default(),
             detail_backoff: std::sync::Mutex::new(HashMap::new()),
             image_requests: Mutex::new(HashMap::new()),
             sources: SourceSnapshots::default(),
@@ -182,6 +196,8 @@ pub struct Cache {
     current_batch_epoch: AtomicU64,
     batch_metadata_revision: AtomicU64,
     resources: Arc<Resources>,
+    counters: DiscoveryCounters,
+    independent: bool,
     /// 歌曲批次缓存。对照旧版 `_cached_song_batches`。
     pub song_batches: Mutex<Vec<Vec<SongCardDto>>>,
     /// 当前正在展示的批次（取消未选歌时插回队头，对照旧版 `self.songs`）。
@@ -205,6 +221,8 @@ impl Default for Cache {
             current_batch_epoch: AtomicU64::new(0),
             batch_metadata_revision: AtomicU64::new(0),
             resources: Arc::new(Resources::default()),
+            counters: Default::default(),
+            independent: false,
             song_batches: Mutex::new(Vec::new()),
             current_batch: Mutex::new(None),
             requeued_batch: Mutex::new(None),
@@ -217,6 +235,32 @@ impl Default for Cache {
 }
 
 impl Cache {
+    /// Optional bounded desktop trace. Counts belong to this queue, including cancelled work.
+    pub fn set_discovery_trace(&self, trace: fn(&str, &str)) {
+        let _ = self.resources.trace.set(trace);
+    }
+
+    pub(crate) fn count_detail_request(&self, background: bool) {
+        let counter = if background {
+            &self.counters.background
+        } else {
+            &self.counters.foreground
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn trace_queue(&self, event: &str, queued: usize) {
+        if let Some(trace) = self.resources.trace.get() {
+            let counters = &self.counters;
+            trace(event, &format!(
+                "scope={} queued={} generation={} memory={} disk={} foreground={} background={}",
+                if self.independent { "mini" } else { "main" }, queued, self.generation(),
+                counters.memory.load(Ordering::Relaxed), counters.disk.load(Ordering::Relaxed),
+                counters.foreground.load(Ordering::Relaxed), counters.background.load(Ordering::Relaxed),
+            ));
+        }
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::SeqCst)
     }
@@ -277,6 +321,7 @@ impl Cache {
         let mut batches = self.song_batches.lock().await;
         self.advance_generation();
         batches.clear();
+        self.trace_queue("reset_source_or_settings", 0);
         {
             let mut current = self.current_batch.lock().await;
             self.current_batch_epoch.fetch_add(1, Ordering::SeqCst);
@@ -288,6 +333,9 @@ impl Cache {
     }
     /// History changes invalidate queued candidates without closing the displayed batch.
     pub async fn invalidate_preloads(&self) {
+        self.reset_preloads("reset_preloads").await;
+    }
+    pub(crate) async fn reset_preloads(&self, reason: &str) {
         let mut batches = self.song_batches.lock().await;
         self.advance_generation();
         // Keep the cancelled batch: the existing cancel preference promises to reuse it.
@@ -297,9 +345,13 @@ impl Cache {
                 .as_ref()
                 .is_some_and(|returned| returned == &batch_identity(batch))
         });
+        self.trace_queue(reason, batches.len());
     }
     /// Retain prepared batches unaffected by a history change; reject prior in-flight writes.
     pub async fn exclude_preloads(&self, excluded: &HashSet<(String, String)>) {
+        self.filter_preloads(excluded, "history_exclusion").await;
+    }
+    pub(crate) async fn filter_preloads(&self, excluded: &HashSet<(String, String)>, reason: &str) {
         let mut batches = self.song_batches.lock().await;
         self.advance_generation();
         let returned = self.requeued_batch.lock().await.clone();
@@ -309,6 +361,7 @@ impl Cache {
                     .iter()
                     .all(|song| !excluded.contains(&(song.platform.clone(), song.song_id.clone())))
         });
+        self.trace_queue(reason, batches.len());
     }
     pub async fn push_if_current(&self, generation: u64, batch: Vec<SongCardDto>) -> bool {
         self.push_if_current_with_dedup(generation, batch, false)
@@ -322,9 +375,11 @@ impl Cache {
     ) -> bool {
         let mut batches = self.song_batches.lock().await;
         if self.generation() != generation {
+            self.trace_queue("reject_stale_generation", batches.len());
             return false;
         }
         if batches.len() >= MAX_PRELOAD_BATCHES as usize {
+            self.trace_queue("reject_capacity", batches.len());
             return false;
         }
         if deduplicate {
@@ -345,10 +400,12 @@ impl Cache {
                 .iter()
                 .any(|song| !ids.insert((song.platform.clone(), song.song_id.clone())))
             {
+                self.trace_queue("reject_duplicate", batches.len());
                 return false;
             }
         }
         batches.push(batch);
+        self.trace_queue("preloaded", batches.len());
         true
     }
     pub fn new() -> Arc<Self> {
@@ -360,6 +417,7 @@ impl Cache {
         Arc::new(Self {
             operation: parent.operation.clone(),
             resources: parent.resources.clone(),
+            independent: true,
             ..Self::default()
         })
     }
@@ -371,7 +429,9 @@ impl Cache {
         if batches.is_empty() {
             None
         } else {
-            Some(batches.remove(0))
+            let batch = batches.remove(0);
+            self.trace_queue("dequeued", batches.len());
+            Some(batch)
         }
     }
 
@@ -496,6 +556,7 @@ impl Cache {
                 .iter()
                 .all(|s| !held.contains(&(s.platform.clone(), s.song_id.clone())))
         });
+        self.trace_queue("held_exclusion", batches.len());
         let mut current = self.current_batch.lock().await;
         if let Some(batch) = current.as_mut() {
             let old_len = batch.len();
@@ -601,7 +662,7 @@ impl Cache {
         drop(details);
         self.resources.sources.clear();
         self.resources.history.lock().unwrap().invalidate();
-        self.invalidate_preloads().await;
+        self.reset_preloads("cache_clear").await;
         Ok(())
     }
 
@@ -698,9 +759,24 @@ impl Cache {
         true
     }
 
+    pub(crate) async fn memory_detail_keys(&self) -> HashSet<String> {
+        self.resources
+            .details
+            .lock()
+            .await
+            .entries
+            .iter()
+            .filter(|(_, (_, created, _))| created.elapsed() < DETAIL_TTL)
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
     pub(crate) async fn read_song_detail(&self, key: &str, persistent: bool) -> Option<SongDetail> {
         let epoch = self.image_epoch();
         if let Some(detail) = self.get_detail(key).await {
+            if persistent {
+                self.counters.memory.fetch_add(1, Ordering::Relaxed);
+            }
             return Some(detail);
         }
         let disk = persistent.then(|| self.image_disk()).flatten()?;
@@ -709,9 +785,11 @@ impl Cache {
         let detail = tokio::task::spawn_blocking(move || disk.read_detail(&disk_key))
             .await
             .ok()??;
-        self.cache_detail_at(key, detail.clone(), epoch)
-            .await
-            .then_some(detail)
+        if !self.cache_detail_at(key, detail.clone(), epoch).await {
+            return None;
+        }
+        self.counters.disk.fetch_add(1, Ordering::Relaxed);
+        Some(detail)
     }
 
     pub(crate) async fn remember_song_detail(
@@ -735,6 +813,30 @@ impl Cache {
                         .await;
             }
         }
+    }
+
+    // Both queues draw from the same history. A soft weight change affects the
+    // next draw, without cancelling a pending request or evicting prepared cards.
+    pub(crate) fn weights_changed(&self) {
+        self.resources
+            .weights_revision
+            .fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn weights_revision(&self) -> u64 {
+        self.resources.weights_revision.load(Ordering::Acquire)
+    }
+
+    // Check immediately before dispatch. Never reserve future time on cancellation.
+    pub(crate) fn preload_delay(&self, platform: &str) -> Option<tokio::time::Instant> {
+        let mut platforms = self.resources.next_preload_request.lock().unwrap();
+        let now = tokio::time::Instant::now();
+        let next = platforms.entry(platform.to_owned()).or_insert(now);
+        if *next > now {
+            return Some(*next);
+        }
+        *next = now + Duration::from_millis(500);
+        None
     }
 
     pub(crate) fn detail_on_cooldown(&self, platform: &str) -> bool {
@@ -785,6 +887,31 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(start_paused = true)]
+    async fn platform_cooldown_and_preload_rate_are_shared_but_expire() {
+        use crate::AppError;
+        let main = Cache::new();
+        let mini = Cache::independent(&main);
+        assert!(main.preload_delay("a").is_none());
+        let next = mini.preload_delay("a").unwrap();
+        assert_eq!(
+            next - tokio::time::Instant::now(),
+            Duration::from_millis(500)
+        );
+        assert!(mini.preload_delay("b").is_none());
+        tokio::time::advance(Duration::from_millis(500)).await;
+        assert!(main.preload_delay("a").is_none());
+        main.observe_detail_error(
+            "a",
+            &AppError::Platform("网易云返回业务码 405: blocked".into()),
+        );
+        tokio::time::advance(Duration::from_secs(29)).await;
+        assert!(mini.detail_on_cooldown("a"));
+        assert!(!mini.detail_on_cooldown("b"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(!main.detail_on_cooldown("a"));
+    }
+
     #[tokio::test]
     async fn memory_budget_applies_without_a_disk_cache() {
         let cache = Cache::new();
