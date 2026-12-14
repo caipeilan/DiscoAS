@@ -15,10 +15,14 @@ impl DesktopPreferences {
     pub fn load_with_warning(app: &tauri::AppHandle) -> Result<(Self, Option<String>), String> {
         Ok(Self::load_with_warning_from_path(&Self::path(app)?))
     }
+    // The installer can register startup before desktop_setting.json exists.
+    pub(crate) fn with_autostart(mut self) -> Result<Self, String> {
+        self.launch_at_login = crate::desktop::autostart::autostart_enabled()?;
+        Ok(self)
+    }
     pub fn snapshot(app: &tauri::AppHandle) -> Result<(Self, Option<String>), String> {
-        let (mut settings, warning) = Self::load_with_warning(app)?;
-        settings.launch_at_login = crate::desktop::autostart::autostart_enabled()?;
-        Ok((settings, warning))
+        let (settings, warning) = Self::load_with_warning(app)?;
+        Ok((settings.with_autostart()?, warning))
     }
 }
 

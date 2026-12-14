@@ -144,7 +144,7 @@ pub(super) async fn update_desktop_preferences(
     let path = repository(&app)?
         .root()
         .join("settings/desktop_setting.json");
-    let old = DesktopPreferences::load_from_path(&path)?;
+    let old = DesktopPreferences::load_from_path(&path)?.with_autostart()?;
     let settings = update(&old)?;
     settings.validate()?;
     let cache_changed = old.cache_directory != settings.cache_directory || old.cache_limit_mb != settings.cache_limit_mb || old.memory_cache_limit_mb != settings.memory_cache_limit_mb;
@@ -164,14 +164,16 @@ pub(super) async fn update_desktop_preferences(
         }
         return Err(error);
     }
-    if let Err(error) = super::autostart::set_autostart(settings.launch_at_login) {
-        let _ = old.save_to_path(&path);
-        if old.spotify_playback_mode != "extension" {
-            app.state::<crate::spotify_playback::PlaybackService>()
-                .stop_bridge();
+    if settings.launch_at_login != old.launch_at_login {
+        if let Err(error) = super::autostart::set_autostart(settings.launch_at_login) {
+            let _ = old.save_to_path(&path);
+            if old.spotify_playback_mode != "extension" {
+                app.state::<crate::spotify_playback::PlaybackService>()
+                    .stop_bridge();
+            }
+            super::diagnostics::log_event(&app, "save_desktop_preferences", "registry_failed");
+            return Err(error);
         }
-        super::diagnostics::log_event(&app, "save_desktop_preferences", "registry_failed");
-        return Err(error);
     }
     let patch = PreferencePatch {
         desktop_settings: Some(settings.clone()),

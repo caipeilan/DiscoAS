@@ -100,6 +100,8 @@ Var UpdateMode
 Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
+Var DiscoASStartAtLogin
+!define DISCOAS_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -523,6 +525,7 @@ Function .onInit
   !insertmacro DISCOAS_VALIDATE_SYSTEM
 
   !insertmacro SetContext
+  !insertmacro DISCOAS_CAPTURE_AUTOSTART
 
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
     ; Set default install location
@@ -769,6 +772,8 @@ Section Install
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
 
+  !insertmacro DISCOAS_APPLY_AUTOSTART
+
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
@@ -901,7 +906,7 @@ Section Uninstall
   ; If it doesn't exist, it does nothing.
   ; We do this when not updating (to preserve the registry value on updates)
   ${If} $UpdateMode <> 1
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    DeleteRegValue HKCU "${DISCOAS_RUN_KEY}" "${PRODUCTNAME}"
   ${EndIf}
 
   ; Delete app data if the checkbox is selected

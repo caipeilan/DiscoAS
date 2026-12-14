@@ -273,6 +273,10 @@ Start-Process app/src-tauri/target/release/discoas.exe -WindowStyle Hidden
 
 ## 发布
 
+NSIS 在 `.onInit` 设置当前用户上下文后调用 `DISCOAS_CAPTURE_AUTOSTART`，在维护页面可能卸载旧版之前读取启动项。已有安装记录、WiX 迁移或显式 `/UPDATE` 时，缺少启动项即按关闭处理。安装结束时 `DISCOAS_APPLY_AUTOSTART` 按最终目录写入启动命令，与桌面端一致，包含参数后最多 260 个 UTF-16 代码单元。
+
+在 `app/` 运行 `npm run test:installer` 检查安装策略。Windows 上已安装 Tauri NSIS 工具时，测试会编译启动项宏，在当前用户的随机临时注册表分支中验证首次安装、同版本重装、先卸旧版再变更路径和显式更新。测试结束后删除该分支。缺少编译器时此项跳过。
+
 在 `app/` 执行：
 
 ```powershell

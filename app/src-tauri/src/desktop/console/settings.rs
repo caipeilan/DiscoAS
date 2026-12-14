@@ -17,7 +17,7 @@ pub fn current(app: &tauri::AppHandle) -> Result<Value> {
     Ok(
         json!({"music":model::to_value(MusicSetting::load(app).map_err(|e|e.to_string())?)?,
         "gui":model::to_value(GuiSetting::load(app).map_err(|e|e.to_string())?)?,
-        "desktop":model::to_value(crate::desktop_preferences::DesktopPreferences::load(app)?)?}),
+        "desktop":model::to_value(DesktopPreferences::load(app)?.with_autostart()?)?}),
     )
 }
 fn validate(app: &tauri::AppHandle, group: &str, value: &Value) -> Result<Value> {

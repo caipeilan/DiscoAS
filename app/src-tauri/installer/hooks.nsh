@@ -27,6 +27,40 @@ LangString DISCOAS_WEBVIEW2_VERSION_ERROR 1033 "Error: WebView2 did not reach th
   ${EndIf}
 !macroend
 
+; Capture before the maintenance page can run an older uninstaller, even for
+; a same-version reinstall. A missing Run value on an existing install means off.
+!macro DISCOAS_CAPTURE_AUTOSTART
+  ReadRegStr $0 HKCU "${DISCOAS_RUN_KEY}" "${PRODUCTNAME}"
+  ReadRegStr $1 SHCTX "${UNINSTKEY}" "UninstallString"
+  ReadRegStr $2 SHCTX "${UNINSTKEY}" "DisplayVersion"
+  ${If} $0 != ""
+    StrCpy $DiscoASStartAtLogin "enabled"
+  ${ElseIf} $UpdateMode = 1
+  ${OrIf} $1 != ""
+  ${OrIf} $2 != ""
+    StrCpy $DiscoASStartAtLogin "disabled"
+  ${Else}
+    StrCpy $DiscoASStartAtLogin "new"
+  ${EndIf}
+  ClearErrors
+!macroend
+
+!macro DISCOAS_APPLY_AUTOSTART
+  ; WiX migration is identified by the maintenance page after .onInit.
+  ${If} $DiscoASStartAtLogin == "new"
+  ${AndIf} $WixMode = 1
+    StrCpy $DiscoASStartAtLogin "disabled"
+  ${EndIf}
+  ${If} $DiscoASStartAtLogin != "disabled"
+    ; Match desktop/autostart.rs, including the command length limit.
+    StrCpy $0 '"$INSTDIR\${MAINBINARYNAME}.exe" --background'
+    StrLen $1 $0
+    ${If} $1 <= 260
+      WriteRegStr HKCU "${DISCOAS_RUN_KEY}" "${PRODUCTNAME}" "$0"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   ; An upgrade must keep pairing, extensions and existing Spicetify intact.
   ${If} $UpdateMode <> 1
