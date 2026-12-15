@@ -121,6 +121,7 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
   const pillExpanded = (expanded || preview) && !appearance.folding;
   const wantedSide = dockPlaybackSide(displayPoint, areas);
   const [placement, setPlacement] = useState({ side: wantedSide, folding: false });
+  const railOpen = pillExpanded && !placement.folding;
   const desiredSide = useRef(wantedSide), placementRef = useRef(placement);
   placementRef.current = placement;
   const requestSide = (side: typeof wantedSide) => {
@@ -297,8 +298,8 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
     {hasRail && media && <HandPlayback element={player} media={media} mysteryCover={mysteryCover}
       open={pillExpanded} side={placement.side} folding={placement.folding} finishFold={finishPlacement}
       style={{ "--player-x": `${playerRect.left}px`, "--player-y": `${playerRect.top}px`, "--playback-cover-scale": coverScale, width: playerRect.width, height: playerRect.height } as CSSProperties} />}
-    {hasRail && media && <div ref={rail} className="hand-dock-rail" data-open={pillExpanded || undefined}
-      data-hand-hit={pillExpanded || undefined} aria-hidden={!pillExpanded} inert={!pillExpanded}
+    {hasRail && media && <div ref={rail} className="hand-dock-rail" data-open={railOpen || undefined}
+      data-hand-hit={railOpen || undefined} aria-hidden={!railOpen} inert={!railOpen}
       style={{ "--rail-x": `${railRect.left}px`, "--rail-y": `${railRect.top}px`, width: railRect.width, maxHeight: railRect.maxHeight } as CSSProperties}>
       <div className="hand-dock-rail-content">
         <HandPlaybackControls media={media} showNext={!!auto.state.active} />

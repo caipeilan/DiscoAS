@@ -31,7 +31,7 @@
 }
 .hand-dock-rail { position: absolute; left: 0; top: 0; translate: var(--rail-x) var(--rail-y); z-index: 1501;
   padding: 0; border: 1px solid var(--border); border-radius: calc(18px * var(--font-scale)); background: var(--surface);
-  box-shadow: var(--shadow-floating); pointer-events: auto; }
+  box-shadow: var(--shadow-floating); pointer-events: auto; opacity: 1; transition: opacity 160ms ease; }
 .hand-dock-rail:not([data-open]) { opacity: 0; pointer-events: none; }
 .hand-dock-rail-content { max-height: inherit; overflow-y: auto; scrollbar-width: none; padding-block: calc(4px * var(--font-scale)); }
 .hand-dock-rail-buttons { display: grid; justify-items: center; gap: calc(2px * var(--font-scale)); }
@@ -60,6 +60,6 @@
 .hand-playlist-actions { display: flex; justify-content: end; gap: 6px; padding-top: 6px; margin-top: 6px; border-top: 1px solid var(--border); }
 .hand-dock-stage[data-hidden] :is(.hand-playlist-picker, .hand-dock-rail) { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
-  .hand-playback { transition: none; }
+  .hand-playback, .hand-dock-rail { transition: none; }
   .control-popover.hand-playlist-panel { animation: none; }
 }

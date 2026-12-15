@@ -43,11 +43,12 @@ test("content-sized docks preserve the Logo anchor on both sides of the middle",
   }
   assert.equal(floatingDockRect({x:800,y:500},true,44,[area],"right",2000).width,area.width-16);
 });
-test("the rail stays on the right where it fits and keeps the picker off the dock at screen edges", () => {
+test("the rail follows the dock's expansion direction and anchors the picker on each half of the monitor", () => {
   const bounds = { left: -960, top: -160, width: 960, height: 660 };
-  for (const x of [-952, -480, -8]) for (const y of [-138, 478]) {
+  for (const x of [-952, -481, -480, -479, -300, -8]) for (const y of [-138, 478]) {
     const point = { x, y }, diameter = 44;
-    const direction = x < -480 ? "right" : "left";
+    const { direction } = floatingDockRect(point, true, diameter, [area, bounds]);
+    assert.equal(direction, x < -480 ? "right" : "left");
     const { dock, player, rail } = dockControlLayout(point, diameter, [bounds], {
       direction, side: dockPlaybackSide(point, [bounds]), expanded: true, width: 300, coverScale: 1, railHeight: 144,
     });
@@ -55,12 +56,24 @@ test("the rail stays on the right where it fits and keeps the picker off the doc
     assert.equal(player.width, dock.width);
     assert.ok(rail.left >= bounds.left && rail.left + rail.width <= 0);
     assert.ok(rail.top >= bounds.top && rail.top + rail.height <= 500);
-    if (x === -8) assert.ok(rail.left + rail.width < dock.left);
+    if (direction === "left") assert.ok(rail.left + rail.width < dock.left);
     else assert.ok(rail.left > dock.left + dock.width);
     const picker = dockPlaylistRect(point, diameter, [bounds], dock, player, rail);
-    if (x === -8) assert.equal(picker.left, rail.left);
+    if (direction === "left") assert.equal(picker.left, rail.left);
+    else assert.equal(picker.left + picker.width, rail.left + rail.width);
     if (picker.upwards) assert.ok(picker.top < Math.min(dock.top, player.top, rail.top));
     else assert.ok(picker.top > Math.max(dock.top + dock.height, player.top + player.height, rail.top + rail.height));
+  }
+});
+test("the rail stays on the outgoing side while the dock folds across the midpoint", () => {
+  for (const direction of ["left", "right"]) {
+    const point = { x: direction === "left" ? 820 : 860, y: 340 };
+    const options = { direction, side: "below", width: 320, coverScale: 1.5, railHeight: 144 };
+    const open = dockControlLayout(point, 44, [area], { ...options, expanded: true });
+    const folding = dockControlLayout(point, 44, [area], { ...options, expanded: false });
+    assert.deepEqual(folding.rail, open.rail);
+    if (direction === "left") assert.ok(folding.rail.left + folding.rail.width < folding.player.left);
+    else assert.ok(folding.rail.left > folding.player.left + folding.player.width);
   }
 });
 test("bottom fan fits the work area, expands around selection, and keeps hover after lifting", () => {

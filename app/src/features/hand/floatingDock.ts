@@ -30,7 +30,8 @@ export function dockControlLayout(point: DockPoint, diameter: number, areas: Han
   const player = dockPlaybackRect(point, diameter, areas, direction, side, coverScale, bodyWidth);
   const leading = Math.min(dock.left, player.left);
   const trailing = Math.max(dock.left + dock.width, player.left + player.width);
-  const railLeft = trailing + gap + diameter <= right ? trailing + gap : leading - gap - diameter;
+  // Keep the outgoing side until the dock finishes folding, including during a drag.
+  const railLeft = direction === "right" ? trailing + gap : leading - gap - diameter;
   const height = Math.min(railHeight, area.height);
   const railTop = side === "above" ? Math.max(dock.top + dock.height, player.top + player.height) - height : Math.min(dock.top, player.top);
   return { dock, player, rail: {
