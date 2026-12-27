@@ -118,7 +118,7 @@ export function HandDockWindow() {
     if (!snapshot || !surface || positionedSkin.current !== skin || hidden || moving) return;
     let cancelled = false, frame = 0, measuring = false, dirty = false;
     const budget = new RegionFrameBudget();
-    const surfaces = ".hand-dock, .hand-playback, .hand-dock-rail, .hand-playlist-reserve";
+    const surfaces = ".skill-tip, .hand-dock, .hand-playback, .hand-dock-rail, .hand-playlist-reserve";
     const tick = (now: number) => {
       frame = 0;
       if (cancelled) return;
@@ -186,6 +186,7 @@ export function HandDockWindow() {
     <HandDock element={dock} motion={motion} media={media} autoControl={auto} mysteryCover={snapshot.mysteryCover} coverScale={snapshot.gui.playbackCoverScale} point={point} areas={snapshot.workAreas.length ? snapshot.workAreas : [snapshot.workArea]}
       expanded={snapshot.expanded} preview={false} diameter={44 * snapshot.gui.fontSize / 14}
       count={snapshot.count} capacity={snapshot.settings.capacity} busy={busy} confirm={confirm} message={error}
+      skills={snapshot.settings} generation={snapshot.generation}
       handEnabled={snapshot.settings.enabled} createCards={snapshot.settings.createCards} discovery={snapshot.discovery} refresh={() => { setError(""); void requestHandDiscoveryRefresh().catch(e => setError(errorText(e))); }}
       onWidthChange={setExpandedWidth}
       playlistPicker={{}}

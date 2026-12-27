@@ -393,6 +393,8 @@ pub fn run() {
             desktop::hand::set_hand_hit_regions,
             desktop::hand_dock::begin_hand_dock_drag,
             desktop::hand_dock::hand_dock_ready,
+            desktop::hand_skills::use_hand_skill,
+            desktop::hand_skills::scrawl_remaining,
             desktop::media_session::get_media_session,
             desktop::media_session::refresh_media_session,
             desktop::floating_window::set_main_attention,

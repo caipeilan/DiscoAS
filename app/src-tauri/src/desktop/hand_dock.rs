@@ -277,6 +277,12 @@ pub(super) fn moved(app: &tauri::AppHandle, generation: u64, point: Point) {
     }
 }
 
+pub(super) fn current_generation(app: &tauri::AppHandle, generation: u64) -> bool {
+    let state = app.state::<DockState>();
+    state.visible.load(Ordering::Acquire) && state.generation.load(Ordering::Acquire) == generation
+        && state.snapshot.lock().unwrap().as_ref().is_some_and(|s| s.expanded)
+}
+
 #[tauri::command]
 pub fn hand_dock_ready(app: tauri::AppHandle) -> Option<Snapshot> {
     let state = app.state::<DockState>();

@@ -31,6 +31,12 @@ test("skin IDs survive settings, dock and drag snapshots without changing legacy
   assert.deepEqual(encodeDesktopArgs("save_gui_preferences", { settings: { skin: "avogado6" } }), { settings: { skin: "avogado6" } });
 });
 
+test("hand skill toggles retain independent wire values", () => {
+  const hand = { scrawl: true, stoke: false };
+  assert.deepEqual(decodeDesktopValue({ hand }).hand, hand);
+  assert.deepEqual(encodeDesktopArgs("save_preferences", { settings: { hand } }).settings.hand, hand);
+});
+
 test("old settings and source identities roundtrip without changing persisted/wire keys", () => {
   const wire = {
     number_of_discovered_songs: 3, have_mystery_song: true, num_of_mystery_song: 1,

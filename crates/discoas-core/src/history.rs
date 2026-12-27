@@ -465,6 +465,10 @@ impl HistoryStore {
         new_round: bool,
         selected: Option<&SongCardDto>,
     ) -> AppResult<HistorySnapshot> {
+        self.record_batch(songs, new_round, selected.as_slice())
+    }
+
+    pub(crate) fn record_batch(&self, songs: &[SongCardDto], new_round: bool, selected: &[&SongCardDto]) -> AppResult<HistorySnapshot> {
         let mut snapshot = self.load()?;
         let now = now();
         for song in songs {
@@ -473,7 +477,7 @@ impl HistoryStore {
             upsert(&mut snapshot.discovered, entry);
         }
         snapshot.weighting.displayed(songs, new_round);
-        if let Some(song) = selected {
+        for song in selected {
             let mut entry = HistoryEntry::from_song(song);
             entry.selected_at = Some(now);
             upsert(&mut snapshot.selected, entry);

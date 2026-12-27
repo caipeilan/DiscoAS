@@ -1,5 +1,11 @@
 // Source Chinese is the stable message key. Each pair is Traditional Chinese and English.
 export const translations: Record<string, [string, string]> = {
+  "潦草急就": ["潦草急就", "Scrawl"],
+  "添柴": ["添柴", "Stoke"],
+  "进行多次发现，直至手牌数量达到上限": ["進行多次發現，直至手牌數量達到上限", "Repeat discovery until your hand is full"],
+  "移除所有手牌，将等量的随机手牌置入手牌": ["移除所有手牌，將等量的隨機手牌置入手牌", "Remove all cards from your hand and add the same number of random cards"],
+  "错误：无法使用添柴": ["錯誤：無法使用添柴", "Stoke is unavailable"],
+  "错误：可用歌曲不足，无法更换手牌": ["錯誤：可用歌曲不足，無法更換手牌", "Not enough songs to replace your hand"],
   "登录": ["登入", "Sign in"],
   "页面暂未开放": ["頁面暫未開放", "This page is temporarily unavailable"],
   "已登录": ["已登入", "Signed in"],

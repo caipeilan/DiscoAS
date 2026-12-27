@@ -123,7 +123,7 @@ test("native dock motion paints without React state updates and preserves its po
   try {
     const compiled = ts.transpileModule(fs.readFileSync(new URL("../src/features/hand/HandDock.tsx", import.meta.url), "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React, jsxFactory: "h", jsxFragmentFactory: "Fragment" },
-    }).outputText.replace(/import\s+\{([^}]+)\}\s+from\s+"([^"]+)";/g, (_, names, path) => {
+    }).outputText.replace(/import (\w+) from "(\.\/skills\/\w+\.svg)";/g, 'const $1 = "$2";').replace(/import\s+\{([^}]+)\}\s+from\s+"([^"]+)";/g, (_, names, path) => {
       assert.ok(stubs[path], path); return `const {${names}}=globalThis.__dockMotionTest.stubs[${JSON.stringify(path)}];`;
     }).replace(/import "[^\"]+\.css";/g, "");
     const { HandDock } = await import(`data:text/javascript;base64,${Buffer.from('const {h,Fragment}=globalThis.__dockMotionTest;\n'+compiled).toString("base64")}`);
@@ -134,6 +134,16 @@ test("native dock motion paints without React state updates and preserves its po
       dragging: value => dragging.push(value), move: point => moved.push(point), toggle() {}, clear() {}, autoControl: auto,
       media: { state: {}, pending: false, error: "", masked: false, control: async () => {} } };
     const render = () => { cursor = 0; return HandDock(props); };
+    const skillButtons = () => render().props.children[0].props.children[1].props.children
+      .find(child => child?.props?.className === "hand-skills")?.props.children ?? [];
+    assert.equal(skillButtons().length, 0);
+    props.skills = { scrawl: true, stoke: true };
+    assert.deepEqual(skillButtons().map(b => [b.props["aria-label"], b.props["aria-disabled"]]),
+      [["潦草急就", false], ["添柴", true]]);
+    props.count = props.capacity;
+    assert.deepEqual(skillButtons().map(b => b.props["aria-disabled"]), [true, false]);
+    props.skills.scrawl = false;
+    assert.equal(skillButtons().length, 1);
     const tree = render(), toolbar = tree.props.children[0], logo = toolbar.props.children[0];
     logo.props.onPointerDown({ button: 0, pointerId: 7, clientX: 200, clientY: 200, preventDefault() {},
       currentTarget: { getBoundingClientRect: () => ({ left: 178, top: 178, width: 44, height: 44 }), setPointerCapture() {} } });

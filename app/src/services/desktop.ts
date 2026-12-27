@@ -58,6 +58,7 @@ export type DesktopCommand =
   | "hand_ready" | "present_hand" | "hand_arrival_ready" | "set_hand_hit_regions" | "collect_hand_card" | "show_collected_hand_card" | "play_hand_card"
   | "discard_hand_card" | "clear_hand" | "reorder_hand" | "toggle_hand" | "hide_hand" | "toggle_hand_expanded"
   | "begin_hand_dock_drag" | "save_hand_dock"
+  | "use_hand_skill" | "scrawl_remaining"
   | "hand_dock_ready" | "position_hand_dock" | "set_hand_dock_hit_regions"
   | "end_hand_preview"
   | "begin_hand_drag" | "present_hand_drag" | "set_hand_drag_intent" | "end_hand_drag" | "hand_drag_ready"
@@ -215,6 +216,7 @@ export interface DesktopEvents {
   "preview-appearance": GuiSettings;
   "preview-closed": void;
   "show-overlay": void;
+  "show-scrawl": string;
   "cancel-overlay": void;
 }
 

@@ -39,14 +39,14 @@ export interface DiscoveryKeybindings {
   replace: string;
 }
 export interface HandSettings {
-  enabled: boolean; revealMystery: boolean; resident: boolean; keepDiscoveryOpen: boolean;
+  enabled: boolean; revealMystery: boolean; resident: boolean; keepDiscoveryOpen: boolean; scrawl: boolean; stoke: boolean;
   autoPlayEnabled: boolean; createCards: boolean; autoPlayPosition: "first" | "last";
   autoPlayDetection: "system" | "window" | "mixed";
   shortcut: string; playShortcuts: string[]; side: "left" | "right" | "bottom"; capacity: number;
   scale: number; edgeOffsetPx: number; positionPercent: number; overlapPercent: number; tiltDegrees: number;
 }
 export const defaultHandSettings: HandSettings = {
-  enabled: false, revealMystery: false, resident: false, keepDiscoveryOpen: false,
+  enabled: false, revealMystery: false, resident: false, keepDiscoveryOpen: false, scrawl: false, stoke: false,
   autoPlayEnabled: false, createCards: false, autoPlayPosition: "first",
   autoPlayDetection: "mixed",
   shortcut: "Alt+H", side: "bottom", capacity: 10, scale: 1, edgeOffsetPx: 12, positionPercent: 50, overlapPercent: 45, tiltDegrees: 12,

@@ -214,7 +214,7 @@
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :where(
   .main-window, .button, .select-trigger, .control-popover, .account-panel, .number-field, .shortcut-input,
   .song-card, .song-card-back, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
-  .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error,
+  .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .skill-tip, .hand-playback, .hand-dock-rail, .hand-error,
   .tray-menu-panel, .modal, .dialog, .toast, .inline-feedback, .settings-validation,
   .onboarding-card, .onboarding-panel, .skin-option, .search-field > input, .input, .select-search,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,
@@ -229,7 +229,7 @@
 :root:is([data-skin="curry-udon"], [data-skin="indigestion"])[data-theme] :is(
   .main-window, .button, .select-trigger, .control-popover, .account-panel, .number-field, .shortcut-input,
   .song-card, .song-card-back, .song-replace-button, .discovery-status-bar, .discovery-heading > .icon-button,
-  .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .hand-playback, .hand-dock-rail, .hand-error,
+  .hand-card-face, .hand-discard, .hand-release-label, .hand-dock, .skill-tip, .hand-playback, .hand-dock-rail, .hand-error,
   .tray-menu-panel, .modal, .dialog, .toast, .inline-feedback, .settings-validation,
   .onboarding-card, .onboarding-panel, .skin-option, .search-field > input, .input, .select-search,
   .segmented, .segmented > button.selected, .settings-subitem.selected, .hand-auto-next-label,

@@ -20,6 +20,7 @@ pub mod create_hand;
 pub mod onboarding;
 pub mod hand_discovery;
 pub mod hand_dock;
+pub mod hand_skills;
 pub mod media_session;
 pub mod hand_drag;
 mod hand_input;

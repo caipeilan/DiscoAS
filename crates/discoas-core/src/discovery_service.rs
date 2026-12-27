@@ -218,6 +218,50 @@ impl DiscoveryService {
         Ok(card)
     }
 
+    /// Use normal sampling and cover preparation without consuming a discovery batch.
+    pub async fn prepare_stoke(&self, settings: &MusicSetting, count: u32) -> Result<Vec<SongCardDto>, String> {
+        if !settings.hand.enabled || !settings.hand.stoke || count == 0 || count > settings.hand.capacity as u32 {
+            return Err("错误：无法使用添柴".into());
+        }
+        let mut draw = settings.clone();
+        let mystery = if draw.mystery_songs_enabled { draw.mystery_song_count.min(count) } else { 0 };
+        draw.normal_song_count = count - mystery;
+        draw.mystery_song_count = mystery;
+        let (songs, _) = self.prepare(&draw).await?;
+        if songs.len() != count as usize {
+            return Err("错误：可用歌曲不足，无法更换手牌".into());
+        }
+        for args in play_args(&songs) {
+            crate::platforms::build_scheme_url(&args).map_err(|error| error.to_string())?;
+        }
+        Ok(songs)
+    }
+
+    /// Caller holds the operation lock and has revalidated the active settings.
+    pub async fn commit_stoke(&self, settings: &MusicSetting, ids: &[String], songs: Vec<SongCardDto>) -> Result<(), String> {
+        let platform = settings.active_platform().ok_or("请先启用一个歌单")?;
+        if !settings.hand.enabled || !settings.hand.stoke || self.settings()? != *settings {
+            return Err("错误：手牌已改变".into());
+        }
+        let store = HandStore::new(self.store.root());
+        let batch = history_cards(&songs);
+        if batch.len() != ids.len() {
+            return Err("错误：可用歌曲不足，无法更换手牌".into());
+        }
+        self.save_history_covers(&batch).await?;
+        let original = store.replace_platform(platform, ids, songs, &settings.hand)?;
+        let selected: Vec<_> = batch.iter().collect();
+        let snapshot = match self.history.record_batch(&batch, true, &selected) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                store.save(&original)?;
+                return Err(error.to_string());
+            }
+        };
+        self.cache.weights_changed();
+        self.exclude_history_preloads(settings, platform, Some(&snapshot)).await
+    }
+
     pub async fn sync_hand_exclusions(&self) -> Result<(), String> {
         let setting = self.settings()?;
         if setting.hand.enabled {
@@ -1204,17 +1248,7 @@ impl DiscoveryService {
         if fresh.is_empty() && selected.is_none() {
             return Ok(None);
         }
-        let mut covers = Vec::new();
-        for song in &fresh {
-            let url = song
-                .real_cover_url
-                .as_deref()
-                .unwrap_or(&song.album_pic_url);
-            if let Some(bytes) = self.cache.get_image(url).await {
-                covers.push((library_key(&song.platform, "song", &song.song_id), bytes));
-            }
-        }
-        save_library_covers(&self.store.root().join("history/covers"), &covers)?;
+        self.save_history_covers(&fresh).await?;
         let snapshot = self
             .history
             .record_events(&fresh, !session.round_displayed, selected)
@@ -1229,6 +1263,21 @@ impl DiscoveryService {
             self.cache.weights_changed();
         }
         Ok(Some(snapshot))
+    }
+
+    async fn save_history_covers(&self, songs: &[SongCardDto]) -> Result<(), String> {
+        let mut covers = Vec::new();
+        for song in songs {
+            let url = song
+                .real_cover_url
+                .as_deref()
+                .unwrap_or(&song.album_pic_url);
+            if let Some(bytes) = self.cache.get_image(url).await {
+                covers.push((library_key(&song.platform, "song", &song.song_id), bytes));
+            }
+        }
+        save_library_covers(&self.store.root().join("history/covers"), &covers)?;
+        Ok(())
     }
 
     async fn exclude_history_preloads(
@@ -1682,6 +1731,35 @@ mod tests {
     use crate::settings::music_setting::{SourceConfig, MAX_HISTORY_LIMIT};
     use serde_json::json;
     use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn stoke_draws_only_unheld_songs_and_records_each_choice() {
+        let fixture = Fixture::new();
+        fixture.settings(false);
+        fixture.source_many(4);
+        fixture.configure(|s| {
+            s.hand.enabled = true;
+            s.hand.stoke = true;
+            s.hand.capacity = 2;
+        });
+        let service = fixture.service(Cache::new());
+        let settings = service.settings().unwrap();
+        let store = HandStore::new(&fixture.0);
+        let ids = ["0", "1"].map(|id| store.add(SongCardDto {
+            song_id: id.into(), platform: "Spotify".into(), ..Default::default()
+        }, &settings.hand).unwrap().id);
+        let songs = service.prepare_stoke(&settings, 2).await.unwrap();
+        assert_eq!(songs.iter().filter(|s| s.mystery_mode).count(), 1);
+        assert!(songs.iter().all(|s| matches!(s.song_id.as_str(), "2" | "3")));
+        service.commit_stoke(&settings, &ids, songs).await.unwrap();
+        let held = store.load().unwrap().cards;
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|c| !ids.contains(&c.id)));
+        let history = service.history.load().unwrap();
+        assert_eq!(history.selected.len(), 2);
+        assert_eq!(history.discovered.len(), 2);
+        assert!(service.cache.current_batch.lock().await.is_none());
+    }
 
     #[tokio::test]
     async fn one_batch_uses_one_history_snapshot_and_the_next_batch_reads_new_events() {

@@ -19,6 +19,8 @@ pub struct HandSettings {
     pub reveal_mystery: bool,
     pub resident: bool,
     pub keep_discovery_open: bool,
+    pub scrawl: bool,
+    pub stoke: bool,
     #[serde(rename = "auto_play")]
     pub auto_play_enabled: bool,
     pub create_cards: bool,
@@ -109,6 +111,8 @@ impl Default for HandSettings {
             reveal_mystery: false,
             resident: false,
             keep_discovery_open: false,
+            scrawl: false,
+            stoke: false,
             shortcut: "Alt+H".into(),
             play_shortcuts: std::array::from_fn(|i| format!("Alt+{}", i + 1)),
             side: HandSide::Bottom,
@@ -343,14 +347,14 @@ impl HandStore {
         hand.cards.retain(|card| Some(card.song.platform.as_str()) == platform);
         Ok(hand)
     }
-    fn save(&self, hand: &StoredHand) -> Result<(), String> {
+    pub(crate) fn save(&self, hand: &StoredHand) -> Result<(), String> {
         std::fs::create_dir_all(self.path.parent().unwrap()).map_err(|_| "错误：手牌保存失败")?;
         let data = serde_json::to_vec_pretty(hand).map_err(|_| "错误：手牌保存失败")?;
         atomic_write(&self.path, &data).map_err(|_| "错误：手牌保存失败".into())
     }
     pub fn add(
         &self,
-        mut song: SongCardDto,
+        song: SongCardDto,
         settings: &HandSettings,
     ) -> Result<StoredHandCard, String> {
         let mut hand = self.load()?;
@@ -364,6 +368,36 @@ impl HandStore {
         {
             return Err("错误：歌曲已在手牌中".into());
         }
+        let card = Self::append(&mut hand, song, settings);
+        self.save(&hand)?;
+        Ok(card)
+    }
+
+    /// Validate the complete draw before replacing this platform in one atomic write.
+    pub(crate) fn replace_platform(
+        &self, platform: &str, expected: &[String], songs: Vec<SongCardDto>, settings: &HandSettings,
+    ) -> Result<StoredHand, String> {
+        let mut hand = self.load()?;
+        let held = hand.cards.iter().filter(|c| c.song.platform == platform);
+        if expected.is_empty() || !held.clone().map(|c| &c.id).eq(expected) {
+            return Err("错误：手牌已改变".into());
+        }
+        let mut excluded: HashSet<_> = held.map(|c| c.song.song_id.clone()).collect();
+        if songs.len() != expected.len() || songs.len() > settings.capacity as usize
+            || songs.iter().any(|s| s.platform != platform || s.song_id.is_empty() || !excluded.insert(s.song_id.clone()))
+        {
+            return Err("错误：可用歌曲不足，无法更换手牌".into());
+        }
+        let original = hand.clone();
+        hand.cards.retain(|c| c.song.platform != platform);
+        for song in songs {
+            Self::append(&mut hand, song, settings);
+        }
+        self.save(&hand)?;
+        Ok(original)
+    }
+
+    fn append(hand: &mut StoredHand, mut song: SongCardDto, settings: &HandSettings) -> StoredHandCard {
         if let Some(metadata) = song.real_metadata.take() {
             song.title = metadata.title;
             song.artist_names = metadata.artist_names;
@@ -384,8 +418,7 @@ impl HandStore {
                 .as_millis() as u64,
         };
         hand.cards.push(card.clone());
-        self.save(&hand)?;
-        Ok(card)
+        card
     }
     pub fn get(&self, id: &str) -> Result<(usize, StoredHandCard), String> {
         self.load()?
@@ -540,6 +573,32 @@ mod tests {
         assert_eq!(revealed.song.title, "Canonical title");
         assert_eq!(revealed.song.album_pic_url, "real-cover.png");
     }
+    #[test]
+    fn stoke_replaces_only_the_expected_platform_and_preserves_failures() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let settings: HandSettings = serde_json::from_str(r#"{"capacity":2}"#).unwrap();
+        assert!(!settings.scrawl && !settings.stoke);
+        let ids = ["a", "b"].map(|id| store.add(song(id), &settings).unwrap().id);
+        let mut other = song("a");
+        other.platform = "Spotify".into();
+        let spotify = store.add(other, &settings).unwrap();
+        let before = std::fs::read(&store.path).unwrap();
+        for draw in [vec![], vec![song("x")], vec![song("x"), song("a")],
+            vec![song("x"), song("x")], vec![song("x"), spotify.song.clone()]] {
+            assert!(store.replace_platform("KugouMusic", &ids, draw, &settings).is_err());
+            assert_eq!(std::fs::read(&store.path).unwrap(), before);
+        }
+        let draw = vec![song("x"), song("y")];
+        assert!(store.replace_platform("KugouMusic", &[], draw.clone(), &settings).is_err());
+        store.replace_platform("KugouMusic", &ids, draw, &settings).unwrap();
+        assert_eq!(store.load_platform(Some("Spotify")).unwrap().cards[0].id, spotify.id);
+        let new = store.load_platform(Some("KugouMusic")).unwrap().cards;
+        assert_eq!(new.iter().map(|c| c.song.song_id.as_str()).collect::<Vec<_>>(), ["x", "y"]);
+        assert!(new.iter().all(|c| !ids.contains(&c.id)));
+        assert!(store.replace_platform("KugouMusic", &ids, vec![song("a"), song("b")], &settings).is_err());
+    }
+
     #[test]
     fn each_platform_keeps_its_own_capacity_and_order() {
         let fixture = Fixture::new();

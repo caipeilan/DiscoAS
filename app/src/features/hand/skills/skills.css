@@ -1,0 +1,41 @@
+.hand-skills {
+  display: flex;
+  gap: calc(4px * var(--font-scale));
+  align-items: center;
+}
+.hand-skills button {
+  width: calc(40.5px * var(--font-scale));
+  height: calc(40.5px * var(--font-scale));
+}
+.hand-skills img {
+  display: block;
+  width: 80%;
+  height: 80%;
+  border-radius: 23%;
+  pointer-events: none;
+  transition: transform 160ms var(--ease-out), opacity 160ms;
+}
+.hand-skills button[aria-disabled=true] { cursor: default; }
+.hand-skills button[aria-disabled=true] img { opacity: .52; filter: grayscale(.7); }
+.hand-skills button[aria-busy=true] { cursor: progress; }
+.hand-skills button[aria-disabled=false]:hover img { transform: scale(1.035); }
+.hand-skills button[aria-disabled=false]:active img { transform: scale(.91); }
+.skill-tip {
+  position: absolute;
+  z-index: 1510;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-floating);
+  pointer-events: none;
+  padding: calc(10px * var(--font-scale)) calc(14px * var(--font-scale));
+  border-radius: 10px;
+  font-size: calc(12px * var(--font-scale));
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.skill-tip strong { display: block; margin-bottom: 4px; font-size: 1.16em; }
+:root[data-skin="moonlight-debussy"] .skill-tip { border-radius: 0; border-color: var(--control-border); }
+@media (prefers-reduced-motion: reduce) {
+  .hand-skills img { transition: none; }
+}

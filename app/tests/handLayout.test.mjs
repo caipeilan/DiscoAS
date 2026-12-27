@@ -65,6 +65,15 @@ test("the rail follows the dock's expansion direction and anchors the picker on 
     else assert.ok(picker.top > Math.max(dock.top + dock.height, player.top + player.height, rail.top + rail.height));
   }
 });
+test("skill tips fit above the player on short screens without covering controls", () => {
+  const bounds = { left: 0, top: 0, width: 550, height: 290 };
+  const point = { x: 72, y: 236 };
+  const { dock, player, rail } = dockControlLayout(point, 44, [bounds], {
+    direction: "right", side: "above", expanded: true, width: 360, coverScale: 1.5, railHeight: 144,
+  });
+  const tip = dockPlaylistRect(point, 44, [bounds], dock, player, rail, 44 * 1.7);
+  assert.ok(tip.upwards && tip.top < player.top && tip.top - 65 >= 0);
+});
 test("the rail stays on the outgoing side while the dock folds across the midpoint", () => {
   for (const direction of ["left", "right"]) {
     const point = { x: direction === "left" ? 820 : 860, y: 340 };

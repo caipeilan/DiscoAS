@@ -187,6 +187,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
     call<boolean>("record_discovery_displayed", { args: songs.map(songArgs) })
       .catch((error) => notice(errorText(error), true));
   }, [loading, songError, songs, status.preview, floating, notice, page]);
+  const scrawl = useRef<string | null>(null);
   const discover = useCallback((force = false) => {
     if (loadingRef.current || cancellingRef.current) return discoveryPending.current;
     const request = invalidateBatch();
@@ -223,7 +224,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
           await Promise.all(turns.map((turn) => turn.finished.catch(() => {})));
         } else commitState({ ...next, songs: batch });
       } catch (e) {
-        if (isCurrent()) setSongError(errorText(e));
+        if (isCurrent()) { scrawl.current = null; setSongError(errorText(e)); }
       } finally {
         const finish = () => {
           loadingRef.current = false;
@@ -240,6 +241,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
     return task;
   }, [invalidateBatch, commitState, prepareBatch, grid, floating, stopEntrance]);
   const cancel = useCallback(() => {
+    scrawl.current = null;
     if (cancellingRef.current) return cancelPromise.current;
     if (floating && !motion.current!.visible) return Promise.resolve();
     const request = invalidateBatch(false);
@@ -281,7 +283,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
     if (!desktop) return;
     let active = true;
     const removers: Array<() => void> = [];
-    const attach = <E extends "library-changed" | "preferences-changed" | "show-overlay" | "cancel-overlay">(event: E, handler: (payload: DesktopEvents[E]) => void) =>
+    const attach = <E extends "library-changed" | "preferences-changed" | "show-overlay" | "show-scrawl" | "cancel-overlay">(event: E, handler: (payload: DesktopEvents[E]) => void) =>
       onDesktopEvent(event, handler).then((fn) => {
         if (active) removers.push(fn);
         else fn();
@@ -292,6 +294,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
         if (readPreferences) reload().catch((e) => notice(errorText(e), true));
         return;
       }
+      scrawl.current = null;
       const request = invalidateBatch();
       const pending = discoveryPending.current;
       Promise.all([readPreferences ? reload() : Promise.resolve(), pending])
@@ -375,7 +378,8 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       ]) attachment.then((fn) => { if (active) removers.push(fn); else fn(); });
     }
     if (floating) {
-      const open = () => {
+      const open = (platform: string | null) => {
+        scrawl.current = platform;
         const intent = motion.current!.open();
         const request = invalidateBatch();
         window.setTimeout(() => motion.current!.finishOpen(intent), 380);
@@ -397,13 +401,14 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
                 const openingStatus = { ...current, songs: [] };
                 statusRef.current = openingStatus;
                 setStatus(openingStatus);
-                await discover();
+                await discover(platform !== null);
               }
             }).catch((error) => notice(errorText(error), true));
           }
         });
       };
-      attach("show-overlay", open);
+      attach("show-overlay", () => open(null));
+      attach("show-scrawl", open);
       attach("cancel-overlay", () => {
         if (motion.current!.visible) cancel();
       });
@@ -411,7 +416,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
       isCurrentWindowVisible()
         .then((visible) => {
           if (visible && active)
-            if (initialRequest === discoveryRequest.current) open();
+            if (initialRequest === discoveryRequest.current) open(null);
         })
         .catch(() => { });
     }
@@ -454,13 +459,21 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
     playingRef.current = song.songId;
     let collected: DiscoveryState | null = null;
     try {
+      const platform = scrawl.current;
+      const remaining = () => call<number>("scrawl_remaining", { platform });
+      if (platform) {
+        if (!hand?.enabled || !await remaining()) { await cancel(); return; }
+        if (request !== discoveryRequest.current) return;
+      }
       if (hand?.enabled) {
         const element = Array.from(document.querySelectorAll<HTMLElement>(".song-card")).find((e) => e.dataset.songId === song.songId);
         const rect = element?.getBoundingClientRect();
         const next = await call<CollectedHandCard>("collect_hand_card", { args: songArgs(song), batchEpoch: statusRef.current.batchEpoch });
         if (request !== discoveryRequest.current) return;
         collected = next.discovery;
-        const keepOpen = hand.keepDiscoveryOpen && next.discovery.songs.length > 0;
+        const repeat = platform && await remaining() > 0;
+        if (request !== discoveryRequest.current) return;
+        const keepOpen = platform ? repeat : hand.keepDiscoveryOpen && next.discovery.songs.length > 0;
         const receive = () => call("show_collected_hand_card", { id: next.id,
           mysteryCover: song.mysteryMode ? song.coverDataUri : null,
           origin: rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null });
@@ -470,6 +483,11 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
           if (request !== discoveryRequest.current) return;
         } else await receive();
         if (request !== discoveryRequest.current) return;
+        if (repeat) {
+          await discover(true);
+          return;
+        }
+        scrawl.current = null;
         if (keepOpen) { commitState(next.discovery); return; }
       } else {
         await call("play_song", { args: songArgs(song) });
@@ -481,6 +499,7 @@ export function useDiscovery({ floating, page, grid, reload, notice, hand }: {
           hand?.enabled ? t("已加入手牌") : t("已在 {p0} 中打开。", { p0: t(platformInfo(song.platform).label) }),
         );
     } catch (e) {
+      if (request === discoveryRequest.current) scrawl.current = null;
       if (collected && request === discoveryRequest.current) commitState(collected);
       notice(errorText(e), true, hand?.enabled ? undefined : { label: t("检查播放连接"), run: () => {
         void openPlaybackSettings().catch(error => notice(errorText(error), true));

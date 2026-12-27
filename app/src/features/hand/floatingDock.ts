@@ -40,7 +40,7 @@ export function dockControlLayout(point: DockPoint, diameter: number, areas: Han
   } };
 }
 
-export function dockPlaylistRect(point: DockPoint, diameter: number, areas: HandRect[], dock: HandRect, player?: HandRect, rail?: HandRect) {
+export function dockPlaylistRect(point: DockPoint, diameter: number, areas: HandRect[], dock: HandRect, player?: HandRect, rail?: HandRect, minimumHeight = diameter * 3.5) {
   const area = dockArea(point, areas);
   const margin = 8, gap = dockPanelGap(diameter), top = area.top + margin, bottom = area.top + area.height - margin;
   const width = Math.min(diameter * 7, area.width - margin * 2);
@@ -49,7 +49,7 @@ export function dockPlaylistRect(point: DockPoint, diameter: number, areas: Hand
   let below = (player?.top ?? dock.top) + (player?.height ?? dock.height);
   above = Math.min(above, dock.top, rail?.top ?? dock.top) - gap;
   below = Math.max(below, dock.top + dock.height, rail ? rail.top + rail.height : dock.top + dock.height) + gap;
-  if (Math.max(above - top, bottom - below) < diameter * 3.5) {
+  if (Math.max(above - top, bottom - below) < minimumHeight) {
     above = dock.top - gap;
     below = dock.top + dock.height + gap;
   }

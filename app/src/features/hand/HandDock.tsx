@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import type { HandRect, DiscoveryState } from "../../types";
+import type { HandRect, DiscoveryState, HandSettings } from "../../types";
 import { appLogo } from "../../assets";
 import { Icon } from "../../Icon";
 import { t, errorText } from "../../i18n";
@@ -12,6 +12,15 @@ import { call } from "../../services/desktop";
 import { DockPlaylistPicker, playlistPickerId } from "./DockPlaylistPicker";
 import type { ComponentProps } from "react";
 import "./handControls.css";
+import scrawl from "./skills/scrawl.svg";
+import stoke from "./skills/stoke.svg";
+import "./skills/skills.css";
+
+const handSkills = [
+  { id: "scrawl", icon: scrawl, title: "潦草急就", effect: "进行多次发现，直至手牌数量达到上限" },
+  { id: "stoke", icon: stoke, title: "添柴", effect: "移除所有手牌，将等量的随机手牌置入手牌" },
+] as const;
+type Skill = typeof handSkills[number];
 
 interface Props {
   element: RefObject<HTMLDivElement | null>;
@@ -27,6 +36,7 @@ interface Props {
   message?: string;
   handEnabled?: boolean; discovery?: DiscoveryState | null; refresh?: () => void;
   createCards?: boolean;
+  skills?: Pick<HandSettings, "scrawl" | "stoke">; generation?: number;
   onWidthChange?: (width: number) => void;
   media?: MediaController;
   coverScale?: number;
@@ -36,7 +46,7 @@ interface Props {
 }
 
 export function HandDock({ element, point, areas, expanded, preview, diameter, count, capacity, busy, confirm,
-  toCanvas, beginDrag, nativeDrag, motion, dragging, move, toggle, clear, message, handEnabled = true, discovery, refresh, onWidthChange, createCards = false, media, autoControl, coverScale = 1, mysteryCover = "", playlistPicker }: Props) {
+  toCanvas, beginDrag, nativeDrag, motion, dragging, move, toggle, clear, message, handEnabled = true, discovery, refresh, onWidthChange, createCards = false, skills, generation, media, autoControl, coverScale = 1, mysteryCover = "", playlistPicker }: Props) {
   const liveAuto = useAutoHandControl(!autoControl), auto = autoControl ?? liveAuto;
   const player = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
@@ -52,6 +62,22 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
   const [hideClientEnabled, setHideClientEnabled] = useState(false);
   const [clientBusy, setClientBusy] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [hoverSkill, setHoverSkill] = useState<Skill | null>(null);
+  const [pendingSkill, setPendingSkill] = useState<Skill | null>(null);
+  const [skillError, setSkillError] = useState("");
+  const activeSkills = handEnabled && !preview ? handSkills.filter(s => skills?.[s.id]) : [];
+  useEffect(() => {
+    if (!skillError) return;
+    const timer = setTimeout(() => setSkillError(""), 3500);
+    return () => clearTimeout(timer);
+  }, [skillError]);
+  useEffect(() => { if (!expanded || moving) setHoverSkill(null); }, [expanded, moving]);
+  const runSkill = async (skill: Skill) => {
+    setSkillError(""); setPendingSkill(skill);
+    try { await call("use_hand_skill", { skill: skill.id, generation }); }
+    catch (e) { setSkillError(errorText(e)); }
+    finally { setPendingSkill(null); }
+  };
   const [pickerOpen, setPickerOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const closePicker = () => { setPickerOpen(false); trigger.current?.focus(); };
@@ -226,6 +252,9 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
   </button>;
   const clearHand = !preview && handEnabled && <button type="button" className={`hand-clear${confirm ? " hand-clear-confirm" : ""}`} disabled={!count || busy}
     aria-label={confirm ? t("确认清空") : t("清空手牌")} onClick={clear}><Icon name={confirm ? "check" : "remove"} size={16} /></button>;
+  const tip = !pickerOpen && pillExpanded && !moving && (skillError || (hoverSkill && activeSkills.includes(hoverSkill)))
+    ? dockPlaylistRect(displayPoint, diameter, areas, geometry, hasRail ? playerRect : undefined,
+      hasRail ? railRect : undefined, diameter * 1.7) : null;
   const pickerPosition = picker ? { left: picker.left, top: picker.top, width: picker.width,
     translate: picker.upwards ? "0 -100%" : "none" } : undefined;
   return <><div ref={element} data-hand-hit data-direction={geometry.direction} data-dock-expanded={expanded || preview} data-has-rail={hasRail || undefined}
@@ -279,6 +308,19 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
         </div>}
         {handEnabled && <span className="hand-dock-count">{t("手牌 {p0}／{p1}", { p0: count, p1: capacity })}</span>}
       </>}
+      {activeSkills.length > 0 && <div className="hand-skills">
+        {activeSkills.map(skill => {
+          const disabled = busy || auto.state.busy || !!pendingSkill ||
+            (skill.id === "scrawl" ? count >= capacity : !count);
+          return <button key={skill.id} type="button" aria-label={t(skill.title)} aria-disabled={disabled}
+            aria-busy={pendingSkill === skill} onPointerEnter={() => setHoverSkill(skill)}
+            onPointerLeave={() => setHoverSkill(null)} onFocus={() => setHoverSkill(skill)}
+            onBlur={() => setHoverSkill(null)} onMouseDown={e => e.preventDefault()}
+            onClick={() => { if (!disabled) void runSkill(skill); }}>
+            <img src={skill.icon} alt="" draggable={false} />
+          </button>;
+        })}
+      </div>}
       {preview ? <button className="hand-clear" aria-label={t("退出预览")} data-hand-close onClick={toggle}><Icon name="close" size={16} /></button>
         : null}
       {!preview && handEnabled && auto.state.configured && <button type="button" className="hand-show-client hand-auto-toggle" aria-pressed={!!auto.state.active}
@@ -307,6 +349,11 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
       </div>
     </div>}
     {picker && <div className="control-popover hand-playlist-reserve" aria-hidden="true" style={{ ...pickerPosition, height: picker.maxHeight }} />}
+    {tip && <div className="skill-tip" role="tooltip" style={{
+        left: tip.left, top: tip.top, width: tip.width, translate: tip.upwards ? "0 -100%" : "none",
+      }}>
+        {skillError || (hoverSkill && <><strong>{t(hoverSkill.title)}</strong>{t(hoverSkill.effect)}</>)}
+      </div>}
     {picker && pickerOpen && <DockPlaylistPicker {...playlistPicker} close={closePicker} style={{ ...pickerPosition, maxHeight: picker.maxHeight }} upwards={picker.upwards} />}
   </>;
 }

@@ -23,6 +23,12 @@ export function HandSettings({ settings, onChange, onDiscoveryChange, gui, onCov
       <SettingRow title={t("进入手牌时揭晓神秘歌曲")}><Toggle label={t("进入手牌时揭晓神秘歌曲")} value={value.revealMystery} onChange={(v) => set("revealMystery", v)} /></SettingRow>
       <SettingRow title={t("手牌常驻")}><Toggle label={t("手牌常驻")} value={value.resident} onChange={(v) => set("resident", v)} /></SettingRow>
       <SettingRow title={t("创建手牌")} description={t("开启后，通过输入链接或ID，创建对应曲目的手牌")}><Toggle label={t("创建手牌")} value={value.createCards} onChange={v => set("createCards", v)} /></SettingRow>
+      <SettingRow title={t("潦草急就")} description={t("进行多次发现，直至手牌数量达到上限")}>
+        <Toggle label={t("潦草急就")} value={value.scrawl} onChange={v => set("scrawl", v)} />
+      </SettingRow>
+      <SettingRow title={t("添柴")} description={t("移除所有手牌，将等量的随机手牌置入手牌")}>
+        <Toggle label={t("添柴")} value={value.stoke} onChange={v => set("stoke", v)} />
+      </SettingRow>
       <SettingRow title={t("自动打出手牌（实验）")}>
         <Toggle label={t("自动打出手牌（实验）")} value={value.autoPlayEnabled} onChange={(v) => set("autoPlayEnabled", v)} />
       </SettingRow>

@@ -106,7 +106,7 @@
 }
 
 :root[data-skin="avogado6"] :is(
-  .main-window, .active-source, .hand-card-face, .hand-playback, .hand-dock-rail, .hand-playlist-panel, .tray-menu-panel
+  .main-window, .active-source, .hand-card-face, .hand-playback, .hand-dock-rail, .skill-tip, .hand-playlist-panel, .tray-menu-panel
 ) {
   border-radius: var(--avogado-surface-radius);
 }

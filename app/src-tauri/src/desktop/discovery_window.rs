@@ -44,6 +44,10 @@ pub(super) fn stop(app: &tauri::AppHandle) {
 }
 
 pub async fn open(app: &tauri::AppHandle) -> Result<(), String> {
+    open_with(app, None).await
+}
+
+pub(super) async fn open_with(app: &tauri::AppHandle, scrawl: Option<String>) -> Result<(), String> {
     let window = app
         .get_webview_window("overlay")
         .ok_or("错误：发现窗口不可用")?;
@@ -78,8 +82,12 @@ pub async fn open(app: &tauri::AppHandle) -> Result<(), String> {
         .load(Ordering::SeqCst)
         == revision
     {
-        app.emit_to("overlay", "show-overlay", ())
-            .map_err(|e| e.to_string())?;
+        if let Some(platform) = scrawl {
+            app.emit_to("overlay", "show-scrawl", platform)
+        } else {
+            app.emit_to("overlay", "show-overlay", ())
+        }
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
