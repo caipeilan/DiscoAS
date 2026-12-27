@@ -9,7 +9,7 @@ const { handCardSize, mergeHandCards, handLayout, canPlayDrag, reorderIndex, reo
 const dockSource = ts.transpileModule(fs.readFileSync(new URL("../src/features/hand/floatingDock.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
 }).outputText;
-const { floatingDockRect, defaultDockPoint, settleDockPoint, dockPlaybackSide, dockPlaybackRect, dockPlaybackHeight, dockControlLayout, dockPlaylistRect } = await import(`data:text/javascript;base64,${Buffer.from(dockSource).toString("base64")}`);
+const { floatingDockRect, defaultDockPoint, settleDockPoint, dockPlaybackSide, dockPlaybackRect, dockPlaybackHeight, dockControlLayout, dockPlaylistRect, skillTipRect } = await import(`data:text/javascript;base64,${Buffer.from(dockSource).toString("base64")}`);
 const settings = { side: "bottom", scale: 1, edgeOffsetPx: 12, positionPercent: 50, overlapPercent: 45, tiltDegrees: 12 };
 const area = { left: 200, top: 100, width: 1280, height: 680 };
 test("the playback row uses its monitor's vertical half and stays inside its work area", () => {
@@ -65,14 +65,17 @@ test("the rail follows the dock's expansion direction and anchors the picker on 
     else assert.ok(picker.top > Math.max(dock.top + dock.height, player.top + player.height, rail.top + rail.height));
   }
 });
-test("skill tips fit above the player on short screens without covering controls", () => {
+test("skill tips stay beside the dock, overlapping playback and flipping at the screen edge", () => {
   const bounds = { left: 0, top: 0, width: 550, height: 290 };
   const point = { x: 72, y: 236 };
   const { dock, player, rail } = dockControlLayout(point, 44, [bounds], {
     direction: "right", side: "above", expanded: true, width: 360, coverScale: 1.5, railHeight: 144,
   });
-  const tip = dockPlaylistRect(point, 44, [bounds], dock, player, rail, 44 * 1.7);
-  assert.ok(tip.upwards && tip.top < player.top && tip.top - 65 >= 0);
+  const tip = skillTipRect(point, 44, [bounds], dock, 232);
+  assert.equal(tip.left + tip.width / 2, 232);
+  assert.ok(tip.upwards && tip.top > player.top && tip.top < dock.top);
+  const top = skillTipRect({ x: 535, y: 22 }, 44, [bounds], { ...dock, top: 0 }, 520);
+  assert.ok(!top.upwards && top.top > dock.height && top.left + top.width <= bounds.width);
 });
 test("the rail stays on the outgoing side while the dock folds across the midpoint", () => {
   for (const direction of ["left", "right"]) {

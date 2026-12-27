@@ -40,7 +40,18 @@ export function dockControlLayout(point: DockPoint, diameter: number, areas: Han
   } };
 }
 
-export function dockPlaylistRect(point: DockPoint, diameter: number, areas: HandRect[], dock: HandRect, player?: HandRect, rail?: HandRect, minimumHeight = diameter * 3.5) {
+// The tooltip may cover playback controls. Anchor it to the skill inside the shared native surface.
+export function skillTipRect(point: DockPoint, diameter: number, areas: HandRect[], dock: HandRect, center: number) {
+  const area = dockArea(point, areas);
+  const gap = diameter * .18, margin = 8;
+  const width = Math.min(diameter * 7, area.width - margin * 2);
+  const reach = Math.max(dock.width, diameter * 6) + diameter / 2;
+  const left = clamp(center - width / 2, Math.max(area.left + margin, point.x - reach),
+    Math.min(area.left + area.width - margin - width, point.x + reach - width));
+  const upwards = dock.top - gap - area.top >= diameter * 2 + margin;
+  return { left, width, upwards, top: upwards ? dock.top - gap : dock.top + dock.height + gap };
+}
+export function dockPlaylistRect(point: DockPoint, diameter: number, areas: HandRect[], dock: HandRect, player?: HandRect, rail?: HandRect) {
   const area = dockArea(point, areas);
   const margin = 8, gap = dockPanelGap(diameter), top = area.top + margin, bottom = area.top + area.height - margin;
   const width = Math.min(diameter * 7, area.width - margin * 2);
@@ -49,7 +60,7 @@ export function dockPlaylistRect(point: DockPoint, diameter: number, areas: Hand
   let below = (player?.top ?? dock.top) + (player?.height ?? dock.height);
   above = Math.min(above, dock.top, rail?.top ?? dock.top) - gap;
   below = Math.max(below, dock.top + dock.height, rail ? rail.top + rail.height : dock.top + dock.height) + gap;
-  if (Math.max(above - top, bottom - below) < minimumHeight) {
+  if (Math.max(above - top, bottom - below) < diameter * 3.5) {
     above = dock.top - gap;
     below = dock.top + dock.height + gap;
   }

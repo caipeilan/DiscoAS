@@ -4,7 +4,7 @@ import { appLogo } from "../../assets";
 import { Icon } from "../../Icon";
 import { t, errorText } from "../../i18n";
 import { getClientHideEnabled, onDesktopEvent, showLocalClient } from "../../services/desktop";
-import { dockControlLayout, dockPanelGap, dockPlaybackSide, dockPlaylistRect, floatingDockRect, settleDockPoint, type DockPoint, type DockDirection } from "./floatingDock";
+import { dockControlLayout, dockPanelGap, dockPlaybackSide, dockPlaylistRect, skillTipRect, floatingDockRect, settleDockPoint, type DockPoint, type DockDirection } from "./floatingDock";
 import { useAutoHandControl } from "./useAutoHandControl";
 import { HandPlayback, HandPlaybackControls } from "./HandPlayback";
 import type { MediaController } from "./useMediaSession";
@@ -62,7 +62,12 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
   const [hideClientEnabled, setHideClientEnabled] = useState(false);
   const [clientBusy, setClientBusy] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [hoverSkill, setHoverSkill] = useState<Skill | null>(null);
+  const [hover, setHover] = useState<{ skill: Skill; center: number } | null>(null);
+  const hoverSkill = hover?.skill;
+  const showTip = (skill: Skill, button: HTMLButtonElement) => {
+    const rect = button.getBoundingClientRect();
+    setHover({ skill, center: toCanvas(rect.left + rect.width / 2, rect.top).x });
+  };
   const [pendingSkill, setPendingSkill] = useState<Skill | null>(null);
   const [skillError, setSkillError] = useState("");
   const activeSkills = handEnabled && !preview ? handSkills.filter(s => skills?.[s.id]) : [];
@@ -71,7 +76,7 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
     const timer = setTimeout(() => setSkillError(""), 3500);
     return () => clearTimeout(timer);
   }, [skillError]);
-  useEffect(() => { if (!expanded || moving) setHoverSkill(null); }, [expanded, moving]);
+  useEffect(() => { if (!expanded || moving) setHover(null); }, [expanded, moving]);
   const runSkill = async (skill: Skill) => {
     setSkillError(""); setPendingSkill(skill);
     try { await call("use_hand_skill", { skill: skill.id, generation }); }
@@ -252,9 +257,8 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
   </button>;
   const clearHand = !preview && handEnabled && <button type="button" className={`hand-clear${confirm ? " hand-clear-confirm" : ""}`} disabled={!count || busy}
     aria-label={confirm ? t("确认清空") : t("清空手牌")} onClick={clear}><Icon name={confirm ? "check" : "remove"} size={16} /></button>;
-  const tip = !pickerOpen && pillExpanded && !moving && (skillError || (hoverSkill && activeSkills.includes(hoverSkill)))
-    ? dockPlaylistRect(displayPoint, diameter, areas, geometry, hasRail ? playerRect : undefined,
-      hasRail ? railRect : undefined, diameter * 1.7) : null;
+  const tip = pillExpanded && !moving && (skillError || (hoverSkill && activeSkills.includes(hoverSkill)))
+    ? skillTipRect(displayPoint, diameter, areas, geometry, hover?.center ?? geometry.left + geometry.width / 2) : null;
   const pickerPosition = picker ? { left: picker.left, top: picker.top, width: picker.width,
     translate: picker.upwards ? "0 -100%" : "none" } : undefined;
   return <><div ref={element} data-hand-hit data-direction={geometry.direction} data-dock-expanded={expanded || preview} data-has-rail={hasRail || undefined}
@@ -313,9 +317,9 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
           const disabled = busy || auto.state.busy || !!pendingSkill ||
             (skill.id === "scrawl" ? count >= capacity : !count);
           return <button key={skill.id} type="button" aria-label={t(skill.title)} aria-disabled={disabled}
-            aria-busy={pendingSkill === skill} onPointerEnter={() => setHoverSkill(skill)}
-            onPointerLeave={() => setHoverSkill(null)} onFocus={() => setHoverSkill(skill)}
-            onBlur={() => setHoverSkill(null)} onMouseDown={e => e.preventDefault()}
+            aria-busy={pendingSkill === skill} onPointerEnter={e => showTip(skill, e.currentTarget)}
+            onPointerLeave={() => setHover(null)} onFocus={e => showTip(skill, e.currentTarget)}
+            onBlur={() => setHover(null)} onMouseDown={e => e.preventDefault()}
             onClick={() => { if (!disabled) void runSkill(skill); }}>
             <img src={skill.icon} alt="" draggable={false} />
           </button>;
@@ -349,7 +353,7 @@ export function HandDock({ element, point, areas, expanded, preview, diameter, c
       </div>
     </div>}
     {picker && <div className="control-popover hand-playlist-reserve" aria-hidden="true" style={{ ...pickerPosition, height: picker.maxHeight }} />}
-    {tip && <div className="skill-tip" role="tooltip" style={{
+    {tip && <div key={hoverSkill?.id ?? "error"} className="skill-tip" role="tooltip" style={{
         left: tip.left, top: tip.top, width: tip.width, translate: tip.upwards ? "0 -100%" : "none",
       }}>
         {skillError || (hoverSkill && <><strong>{t(hoverSkill.title)}</strong>{t(hoverSkill.effect)}</>)}

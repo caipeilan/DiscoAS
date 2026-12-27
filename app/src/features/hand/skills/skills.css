@@ -22,7 +22,7 @@
 .hand-skills button[aria-disabled=false]:active img { transform: scale(.91); }
 .skill-tip {
   position: absolute;
-  z-index: 1510;
+  z-index: 1520;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
